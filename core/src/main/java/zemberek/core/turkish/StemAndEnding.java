@@ -3,7 +3,6 @@ package zemberek.core.turkish;
 import com.google.common.base.Preconditions;
 import java.util.List;
 import java.util.Objects;
-import zemberek.core.io.Strings;
 import zemberek.core.text.TextUtil;
 
 /**
@@ -15,10 +14,8 @@ public class StemAndEnding {
   public final String ending;
 
   public StemAndEnding(String stem, String ending) {
-    if (Strings.hasText(stem)) {
-      Preconditions.checkArgument(Strings.hasText(stem), "Stem needs to have text");
-    }
-    if (!Strings.hasText(ending)) {
+    Preconditions.checkArgument(stem != null && !stem.isBlank(), "Stem needs to have text");
+    if (ending == null || ending.isBlank()) {
       ending = "";
     }
     this.stem = stem;

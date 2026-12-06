@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.ServiceLoader;
-import zemberek.core.io.Strings;
 
 public class ApplicationRunner {
 
@@ -38,7 +37,7 @@ public class ApplicationRunner {
     for (ConsoleApp app : apps) {
       String simpleName = app.getClass().getSimpleName();
       System.out.println(simpleName);
-      System.out.println(Strings.repeat("-", simpleName.length()));
+      System.out.println("-".repeat(simpleName.length()));
       String wrapped = wrap(app.description(), 80);
       System.out.println(wrapped);
       System.out.println();
