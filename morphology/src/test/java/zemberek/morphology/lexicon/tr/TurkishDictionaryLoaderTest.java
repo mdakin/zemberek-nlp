@@ -14,14 +14,16 @@ import com.google.common.io.Resources;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.Assert;
 import org.junit.Ignore;
 import org.junit.Test;
-import zemberek.core.io.SimpleTextReader;
-import zemberek.core.io.SimpleTextWriter;
 import zemberek.core.io.Strings;
 import zemberek.core.turkish.RootAttribute;
 import zemberek.core.turkish.SecondaryPos;
@@ -252,14 +254,17 @@ public class TurkishDictionaryLoaderTest {
   @Test
   @Ignore("Not a unit Test. Converts word histogram to word list")
   public void prepareWordListFromHistogram() throws IOException {
-    List<String> hist = SimpleTextReader
-        .trimmingUTF8Reader(new File("test/data/all-turkish-noproper.txt.tr")).asStringList();
+    List<String> hist;
+    try (Stream<String> lines =
+        Files.lines(Path.of("test/data/all-turkish-noproper.txt.tr"), StandardCharsets.UTF_8)) {
+      hist = lines.map(String::trim).filter(s -> !s.isEmpty()).toList();
+    }
     List<String> all = Lists.newArrayList();
     for (String s : hist) {
       all.add(Strings.subStringUntilFirst(s, " ").trim());
     }
-    SimpleTextWriter.oneShotUTF8Writer(new File(Resources.getResource("z2-vocab.tr").getFile()))
-        .writeLines(all);
+    Files.write(
+        Path.of(Resources.getResource("z2-vocab.tr").getFile()), all, StandardCharsets.UTF_8);
   }
 
   @Test

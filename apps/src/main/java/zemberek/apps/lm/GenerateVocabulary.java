@@ -5,17 +5,21 @@ import com.google.common.base.Splitter;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.text.Collator;
 import java.util.*;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import zemberek.apps.ConsoleApp;
 import zemberek.core.collections.Histogram;
-import zemberek.core.io.SimpleTextReader;
-import zemberek.core.io.SimpleTextWriter;
 import zemberek.core.logging.Log;
 
 public class GenerateVocabulary extends ConsoleApp {
@@ -162,15 +166,19 @@ public class GenerateVocabulary extends ConsoleApp {
         Log.info("Sorting file with word order.");
         Collections.sort(result, collator);
       }
-      com.google.common.io.Files.createParentDirs(outFile);
+      Path outPath = outFile.toPath();
+      if (outPath.getParent() != null) {
+        Files.createDirectories(outPath.getParent());
+      }
       Log.info("Saving to vocabulary file: %s", outFile);
       if (!writeFrequencies) {
-        SimpleTextWriter.utf8Builder(outFile).addNewLineBeforClose().build().writeLines(result);
+        Files.write(outPath, result, StandardCharsets.UTF_8);
       } else {
         Log.info("Frequency values will be written with words.");
-        try (SimpleTextWriter stw = SimpleTextWriter.keepOpenUTF8Writer(outFile)) {
+        try (BufferedWriter writer = Files.newBufferedWriter(outPath, StandardCharsets.UTF_8)) {
           for (String s : result) {
-            stw.writeLine(s + frequencyFileDelimiter + histogram.getCount(s));
+            writer.write(s + frequencyFileDelimiter + histogram.getCount(s));
+            writer.newLine();
           }
         }
       }
@@ -185,7 +193,9 @@ public class GenerateVocabulary extends ConsoleApp {
       if (!file.isFile()) {
         throw new IllegalArgumentException("Include file is not a file: " + file);
       }
-      return Sets.newHashSet(SimpleTextReader.trimmingUTF8Reader(file).asStringList());
+      try (Stream<String> lines = Files.lines(file.toPath(), StandardCharsets.UTF_8)) {
+        return lines.map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toSet());
+      }
     } else return Collections.emptySet();
   }
 

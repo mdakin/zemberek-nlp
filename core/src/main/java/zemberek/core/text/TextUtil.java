@@ -5,7 +5,6 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Splitter;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -13,7 +12,6 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import zemberek.core.collections.FixedBitVector;
-import zemberek.core.io.IOs;
 import zemberek.core.io.KeyValueReader;
 import zemberek.core.logging.Log;
 
@@ -301,9 +299,7 @@ public class TextUtil {
 
   private static void initializeHtmlCharMap(Map<String, String> map, String resource) {
     try {
-      InputStream stream = IOs.getClassPathResourceAsStream(resource);
-      Map<String, String> fullMap = new KeyValueReader(":", "!")
-          .loadFromStream(stream, "utf-8");
+      Map<String, String> fullMap = new KeyValueReader(":", "!").loadFromResource(resource);
       for (String key : fullMap.keySet()) {
         String value = fullMap.get(key);
         if (value.length() != 0) {
@@ -324,8 +320,7 @@ public class TextUtil {
   private static void initializeToSimplifiedChars() {
     try {
       Map<String, String> fullMap = new KeyValueReader(":", "#")
-          .loadFromStream(IOs.getClassPathResourceAsStream(
-              "zemberek/core/text/special-char-to-simple-char.txt"), "utf-8");
+          .loadFromResource("zemberek/core/text/special-char-to-simple-char.txt");
       for (String key : fullMap.keySet()) {
         SPECIAL_CHAR_TO_SIMPLE.put(key.charAt(0), fullMap.get(key).charAt(0));
       }

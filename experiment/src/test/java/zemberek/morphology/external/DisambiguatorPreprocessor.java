@@ -3,15 +3,16 @@ package zemberek.morphology.external;
 import com.google.common.base.Splitter;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import zemberek.core.io.LineIterator;
-import zemberek.core.io.SimpleTextReader;
-import zemberek.core.io.SimpleTextWriter;
 import zemberek.core.io.Strings;
 
 public class DisambiguatorPreprocessor {
@@ -19,96 +20,111 @@ public class DisambiguatorPreprocessor {
   static Set<String> punctuations = Sets.newHashSet("", "...", "!", "?", ":", ";", ",", "\"", "'");
 
   public void processOflazerAnalyzerOutputSak(File oflazerResult, File out) throws IOException {
-    SimpleTextWriter sakFile = SimpleTextWriter.keepOpenUTF8Writer(out);
-    LineIterator li = new SimpleTextReader(oflazerResult, "UTF-8").getLineIterator();
-    boolean sentenceStarted = false;
-    List<String> parses = Lists.newArrayList();
-    while (li.hasNext()) {
-      String line = li.next().trim();
-      String word = Strings.subStringUntilFirst(line, "\t").trim();
-      if (line.length() == 0 && !sentenceStarted) {
-        continue;
-      }
-      if (line.length() == 0 && parses.size() > 0) {
-        sakFile.writeLine(processParses(parses));
-        parses = Lists.newArrayList();
-      }
-      if (line.length() > 0) {
-        if (parses.size() == 0) {
-          if (!sentenceStarted) {
-            sakFile.writeLine("<S>");
+    try (BufferedWriter sakFile = Files.newBufferedWriter(out.toPath(), StandardCharsets.UTF_8);
+        BufferedReader reader =
+            Files.newBufferedReader(oflazerResult.toPath(), StandardCharsets.UTF_8)) {
+      boolean sentenceStarted = false;
+      List<String> parses = Lists.newArrayList();
+      String rawLine;
+      while ((rawLine = reader.readLine()) != null) {
+        String line = rawLine.trim();
+        String word = Strings.subStringUntilFirst(line, "\t").trim();
+        if (line.length() == 0 && !sentenceStarted) {
+          continue;
+        }
+        if (line.length() == 0 && parses.size() > 0) {
+          sakFile.write(processParses(parses));
+          sakFile.newLine();
+          parses = Lists.newArrayList();
+        }
+        if (line.length() > 0) {
+          if (parses.size() == 0) {
+            if (!sentenceStarted) {
+              sakFile.write("<S>");
+              sakFile.newLine();
+            }
+            sentenceStarted = true;
           }
-          sentenceStarted = true;
+          if (punctuations.contains(word)) {
+            // because analyser i use does not parse punctuations. i do it myself.
+            parses.add(word + "\t" + word + "\t+Punc");
+          } else if (!line.endsWith("?")) {
+            parses.add(line);
+          } else if (!word.equals("#")) {
+            String inferred = inferUnknownWordParse(word);
+            System.out.println("Bad word: [" + line + "] inferred to [" + inferred + "]");
+            parses.add(inferred);
+          }
         }
-        if (punctuations.contains(word)) {
-          // because analyser i use does not parse punctuations. i do it myself.
-          parses.add(word + "\t" + word + "\t+Punc");
-        } else if (!line.endsWith("?")) {
-          parses.add(line);
-        } else if (!word.equals("#")) {
-          String inferred = inferUnknownWordParse(word);
-          System.out.println("Bad word: [" + line + "] inferred to [" + inferred + "]");
-          parses.add(inferred);
+        if (word.equals("#")) {
+          sentenceStarted = false;
+          sakFile.write("#\t#\t+Punc");
+          sakFile.newLine();
+          sakFile.write("</S>");
+          sakFile.newLine();
+          parses = new ArrayList<>();
         }
-      }
-      if (word.equals("#")) {
-        sentenceStarted = false;
-        sakFile.writeLine("#\t#\t+Punc");
-        sakFile.writeLine("</S>");
-        parses = new ArrayList<>();
       }
     }
-    sakFile.close();
   }
 
   public void processOflazerAnalyzerOutputYuret(File oflazerResult, File out) throws IOException {
-    SimpleTextWriter yuretFileWriter = SimpleTextWriter
-        .keepOpenWriter(new FileOutputStream(out), "ISO-8859-9");
-    yuretFileWriter.writeLine("<DOC>\t<DOC>");
-    yuretFileWriter.writeLine();
-    LineIterator li = new SimpleTextReader(oflazerResult, "UTF-8").getLineIterator();
-    boolean sentenceStarted = false;
-    List<String> parses = new ArrayList<>();
-    while (li.hasNext()) {
-      String line = li.next().trim().replaceAll("AorPart", "PresPart");
+    try (BufferedWriter yuretFileWriter =
+            Files.newBufferedWriter(out.toPath(), Charset.forName("ISO-8859-9"));
+        BufferedReader reader =
+            Files.newBufferedReader(oflazerResult.toPath(), StandardCharsets.UTF_8)) {
+      yuretFileWriter.write("<DOC>\t<DOC>");
+      yuretFileWriter.newLine();
+      yuretFileWriter.newLine();
+      boolean sentenceStarted = false;
+      List<String> parses = new ArrayList<>();
+      String rawLine;
+      while ((rawLine = reader.readLine()) != null) {
+        String line = rawLine.trim().replaceAll("AorPart", "PresPart");
 
-      String word = Strings.subStringUntilFirst(line, "\t").trim();
-      if (line.length() == 0 && !sentenceStarted) {
-        continue;
-      }
-      if (line.length() == 0 && parses.size() > 0) {
-        yuretFileWriter.writeLines(parses);
-        yuretFileWriter.writeLine();
-        yuretFileWriter.writeLine();
-        parses = Lists.newArrayList();
-      }
-      if (line.length() > 0) {
-        if (parses.size() == 0) {
-          if (!sentenceStarted) {
-            yuretFileWriter.writeLine("<S>\t<S>");
-            yuretFileWriter.writeLine();
+        String word = Strings.subStringUntilFirst(line, "\t").trim();
+        if (line.length() == 0 && !sentenceStarted) {
+          continue;
+        }
+        if (line.length() == 0 && parses.size() > 0) {
+          for (String parse : parses) {
+            yuretFileWriter.write(parse);
+            yuretFileWriter.newLine();
           }
-          sentenceStarted = true;
+          yuretFileWriter.newLine();
+          yuretFileWriter.newLine();
+          parses = Lists.newArrayList();
         }
-        if (punctuations.contains(word)) {
-          // because analyser i use does not parse punctuations. i do it myself.
-          parses.add(word + "\t" + word + "\t+Punc");
-        } else if (!line.endsWith("?")) {
-          parses.add(line);
-        } else if (!word.equals("#")) {
-          String inferred = inferUnknownWordParse(word);
-          System.out.println("Bad word: [" + line + "] inferred to [" + inferred + "]");
-          parses.add(inferred);
+        if (line.length() > 0) {
+          if (parses.size() == 0) {
+            if (!sentenceStarted) {
+              yuretFileWriter.write("<S>\t<S>");
+              yuretFileWriter.newLine();
+              yuretFileWriter.newLine();
+            }
+            sentenceStarted = true;
+          }
+          if (punctuations.contains(word)) {
+            // because analyser i use does not parse punctuations. i do it myself.
+            parses.add(word + "\t" + word + "\t+Punc");
+          } else if (!line.endsWith("?")) {
+            parses.add(line);
+          } else if (!word.equals("#")) {
+            String inferred = inferUnknownWordParse(word);
+            System.out.println("Bad word: [" + line + "] inferred to [" + inferred + "]");
+            parses.add(inferred);
+          }
+        }
+        if (word.equals("#")) {
+          sentenceStarted = false;
+          yuretFileWriter.write("</S>\t</S>\n");
+          yuretFileWriter.newLine();
+          parses = new ArrayList<>();
         }
       }
-      if (word.equals("#")) {
-        sentenceStarted = false;
-        yuretFileWriter.writeLine("</S>\t</S>\n");
-        parses = new ArrayList<>();
-      }
+      yuretFileWriter.write("</DOC>\t</DOC>");
+      yuretFileWriter.newLine();
     }
-    yuretFileWriter.writeLine("</DOC>\t</DOC>");
-    yuretFileWriter.close();
   }
 
 

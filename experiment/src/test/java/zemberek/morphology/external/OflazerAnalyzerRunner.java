@@ -3,8 +3,11 @@ package zemberek.morphology.external;
 import com.google.common.base.Splitter;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,8 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
-import zemberek.core.io.SimpleTextReader;
-import zemberek.core.io.SimpleTextWriter;
+import java.util.stream.Stream;
 import zemberek.core.turkish.TurkishAlphabet;
 
 /**
@@ -38,8 +40,14 @@ public class OflazerAnalyzerRunner {
     runner = new ProcessRunner(xeroxToolRoot);
   }
 
+  private static List<String> readTrimmedLines(File input) throws IOException {
+    try (Stream<String> lines = Files.lines(input.toPath(), StandardCharsets.UTF_8)) {
+      return lines.map(String::trim).filter(s -> !s.isEmpty()).toList();
+    }
+  }
+
   public static void cleanUnparseables(File input, File output) throws IOException {
-    List<String> all = SimpleTextReader.trimmingUTF8Reader(input).asStringList();
+    List<String> all = readTrimmedLines(input);
     List<String> remains = Lists.newArrayList();
     for (String s : all) {
       if (s.contains("?") || s.contains("#")) {
@@ -47,11 +55,11 @@ public class OflazerAnalyzerRunner {
       }
       remains.add(s);
     }
-    SimpleTextWriter.oneShotUTF8Writer(output).writeLines(remains);
+    Files.write(output.toPath(), remains, StandardCharsets.UTF_8);
   }
 
   public static void matchLines(File input, File output, String... keyWords) throws IOException {
-    List<String> all = SimpleTextReader.trimmingUTF8Reader(input).asStringList();
+    List<String> all = readTrimmedLines(input);
     Set<String> remains = Sets.newHashSet();
     for (String s : all) {
       for (String keyWord : keyWords) {
@@ -62,13 +70,13 @@ public class OflazerAnalyzerRunner {
     }
     List<String> sorted = Lists.newArrayList(remains);
     sorted.sort(Collator.getInstance(new Locale("tr")));
-    SimpleTextWriter.oneShotUTF8Writer(output).writeLines(sorted);
+    Files.write(output.toPath(), sorted, StandardCharsets.UTF_8);
   }
 
   public static void extractRootsFromParse(File input, File output) throws IOException {
     System.out.println("Extracting root words from parse list");
     TurkishAlphabet alphabet = TurkishAlphabet.INSTANCE;
-    List<String> all = SimpleTextReader.trimmingUTF8Reader(input).asStringList();
+    List<String> all = readTrimmedLines(input);
     Set<String> roots = Sets.newHashSet();
     for (String s : all) {
       List<String> lst = Lists.newArrayList(Splitter.on("\t").split(s));
@@ -89,13 +97,13 @@ public class OflazerAnalyzerRunner {
     }
     ArrayList<String> sorted = Lists.newArrayList(roots);
     sorted.sort(ctr);
-    SimpleTextWriter.oneShotUTF8Writer(output).writeLines(sorted);
+    Files.write(output.toPath(), sorted, StandardCharsets.UTF_8);
   }
 
   public static void extractDictItems(File input, File output) throws IOException {
     System.out.println("Extracting dict items from parse list");
     TurkishAlphabet alphabet = TurkishAlphabet.INSTANCE;
-    List<String> all = SimpleTextReader.trimmingUTF8Reader(input).asStringList();
+    List<String> all = readTrimmedLines(input);
     Set<String> roots = Sets.newHashSet();
     for (String s : all) {
       s = s.replaceAll("\\^DB", "");
@@ -146,12 +154,12 @@ public class OflazerAnalyzerRunner {
     }
     ArrayList<String> sorted = Lists.newArrayList(roots);
     sorted.sort(ctr);
-    SimpleTextWriter.oneShotUTF8Writer(output).writeLines(sorted);
+    Files.write(output.toPath(), sorted, StandardCharsets.UTF_8);
   }
 
   public static void extractWords(File input, File output) throws IOException {
     System.out.println("Extracting words");
-    List<String> all = SimpleTextReader.trimmingUTF8Reader(input).asStringList();
+    List<String> all = readTrimmedLines(input);
     Set<String> words = Sets.newHashSet();
     for (String s : all) {
       List<String> lst = Lists.newArrayList(Splitter.on("\t").split(s));
@@ -160,12 +168,12 @@ public class OflazerAnalyzerRunner {
     }
     ArrayList<String> sorted = Lists.newArrayList(words);
     sorted.sort(ctr);
-    SimpleTextWriter.oneShotUTF8Writer(output).writeLines(sorted);
+    Files.write(output.toPath(), sorted, StandardCharsets.UTF_8);
   }
 
   public void parseSentences(File input, File output) throws IOException {
     File temp = File.createTempFile("temp", ".txt");
-    prepareForAnalysis(temp, SimpleTextReader.trimmingUTF8Reader(input).asStringList());
+    prepareForAnalysis(temp, readTrimmedLines(input));
     runParser(temp, output);
   }
 
@@ -177,18 +185,20 @@ public class OflazerAnalyzerRunner {
     File out = new File("out.txt");
     runParser(f, out);
     // run the engine.
-    return SimpleTextReader.trimmingUTF8Reader(out).asStringList();
+    return readTrimmedLines(out);
   }
 
   private void prepareForAnalysis(File f, List<String> sentences) throws IOException {
-    SimpleTextWriter stw = SimpleTextWriter.keepOpenUTF8Writer(f);
-    for (String sentence : sentences) {
-      for (String s : Splitter.on(p).omitEmptyStrings().split(sentence)) {
-        stw.writeLine(s);
+    try (BufferedWriter stw = Files.newBufferedWriter(f.toPath(), StandardCharsets.UTF_8)) {
+      for (String sentence : sentences) {
+        for (String s : Splitter.on(p).omitEmptyStrings().split(sentence)) {
+          stw.write(s);
+          stw.newLine();
+        }
+        stw.write("#");
+        stw.newLine();
       }
-      stw.writeLine("#");
     }
-    stw.close();
   }
 
   public void runParser(File input, File output) throws IOException {

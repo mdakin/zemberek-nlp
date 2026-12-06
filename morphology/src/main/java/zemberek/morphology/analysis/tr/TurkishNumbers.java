@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
-import zemberek.core.io.IOs;
 import zemberek.core.io.KeyValueReader;
 import zemberek.core.io.Strings;
 
@@ -58,8 +57,7 @@ public class TurkishNumbers {
     // read ordinal readings.
     try {
       KeyValueReader reader = new KeyValueReader(":", "#");
-      ordinalMap = reader.loadFromStream(
-          IOs.getClassPathResourceAsStream("/tr/turkish-ordinal-numbers.txt"), "utf-8");
+      ordinalMap = reader.loadFromResource("/tr/turkish-ordinal-numbers.txt");
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to load /tr/turkish-ordinal-numbers.txt", e);
     }

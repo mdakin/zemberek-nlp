@@ -1,17 +1,15 @@
 package zemberek.core.io;
 
-
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.stream.Stream;
 import zemberek.core.logging.Log;
 
 public class IOUtil {
@@ -27,7 +25,6 @@ public class IOUtil {
   public static DataInputStream getDataInputStream(String resource) throws IOException {
     return new DataInputStream(new BufferedInputStream(IOUtil.class.getResourceAsStream(resource)));
   }
-
 
   public static DataOutputStream getDataOutputStream(Path path) throws IOException {
     return new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(path)));
@@ -71,14 +68,13 @@ public class IOUtil {
     if (path == null) {
       throw new IllegalArgumentException(argumentInfo + " path is null.");
     }
-    File f = path.toFile();
-    String fullPath = f.getAbsolutePath();
-    if (!f.exists()) {
-      throw new IllegalArgumentException(argumentInfo + " file does not exist: " + fullPath);
+    Path abs = path.toAbsolutePath();
+    if (!Files.exists(path)) {
+      throw new IllegalArgumentException(argumentInfo + " file does not exist: " + abs);
     }
-    if (f.isDirectory()) {
+    if (Files.isDirectory(path)) {
       throw new IllegalArgumentException(
-          argumentInfo + " is expected to be a file. But path is a directory: " + fullPath);
+          argumentInfo + " is expected to be a file. But path is a directory: " + abs);
     }
   }
 
@@ -86,14 +82,13 @@ public class IOUtil {
     if (path == null) {
       throw new IllegalArgumentException("Path is null.");
     }
-    File f = path.toFile();
-    String fullPath = f.getAbsolutePath();
-    if (!f.exists()) {
-      throw new IllegalArgumentException("File does not exist: " + fullPath);
+    Path abs = path.toAbsolutePath();
+    if (!Files.exists(path)) {
+      throw new IllegalArgumentException("File does not exist: " + abs);
     }
-    if (f.isDirectory()) {
+    if (Files.isDirectory(path)) {
       throw new IllegalArgumentException(
-          "Path is expected to be a file. But it is a directory: " + fullPath);
+          "Path is expected to be a file. But it is a directory: " + abs);
     }
   }
 
@@ -101,14 +96,13 @@ public class IOUtil {
     if (path == null) {
       throw new IllegalArgumentException(argumentInfo + " path is null.");
     }
-    File f = path.toFile();
-    String fullPath = f.getAbsolutePath();
-    if (!f.exists()) {
-      throw new IllegalArgumentException(argumentInfo + " directory does not exist: " + fullPath);
+    Path abs = path.toAbsolutePath();
+    if (!Files.exists(path)) {
+      throw new IllegalArgumentException(argumentInfo + " directory does not exist: " + abs);
     }
-    if (!f.isDirectory()) {
+    if (!Files.isDirectory(path)) {
       throw new IllegalArgumentException(
-          argumentInfo + " is expected to be a directory. But path is a file: " + fullPath);
+          argumentInfo + " is expected to be a directory. But path is a file: " + abs);
     }
   }
 
@@ -116,30 +110,33 @@ public class IOUtil {
     if (path == null) {
       throw new IllegalArgumentException("Path is null.");
     }
-    File f = path.toFile();
-    String fullPath = f.getAbsolutePath();
-    if (!f.exists()) {
-      throw new IllegalArgumentException("Directory does not exist: " + fullPath);
+    Path abs = path.toAbsolutePath();
+    if (!Files.exists(path)) {
+      throw new IllegalArgumentException("Directory does not exist: " + abs);
     }
-    if (!f.isDirectory()) {
+    if (!Files.isDirectory(path)) {
       throw new IllegalArgumentException(
-          "Path is expected to be a directory. But it is a file: " + fullPath);
+          "Path is expected to be a directory. But it is a file: " + abs);
     }
   }
 
   public static void deleteTempDir(Path tempDir) throws IOException {
-    String tmpRoot = System.getProperty("java.io.tmpdir");
-    if (!tempDir.toFile().getAbsolutePath().startsWith(tmpRoot)) {
+    Path tmpRoot = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize();
+    Path normalized = tempDir.toAbsolutePath().normalize();
+    if (!normalized.startsWith(tmpRoot) || normalized.equals(tmpRoot)) {
       Log.info(
           "Only directories within temporary system dir [%s] are allowed to be deleted recursively. But : %s",
           tmpRoot,
-          tempDir.toFile().getAbsolutePath());
+          normalized);
       return;
     }
-    java.nio.file.Files.walk(tempDir, FileVisitOption.FOLLOW_LINKS)
-        .sorted(Comparator.reverseOrder())
-        .map(Path::toFile)
-        .forEach(File::delete);
+    if (!Files.exists(normalized)) {
+      return;
+    }
+    try (Stream<Path> walk = Files.walk(normalized)) {
+      for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+        Files.deleteIfExists(p);
+      }
+    }
   }
-
 }

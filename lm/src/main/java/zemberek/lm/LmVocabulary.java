@@ -10,6 +10,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Collator;
 import java.util.ArrayList;
@@ -21,7 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
-import zemberek.core.io.SimpleTextReader;
+import java.util.stream.Stream;
 import zemberek.core.logging.Log;
 import zemberek.core.turkish.Turkish;
 import zemberek.core.turkish.TurkishAlphabet;
@@ -135,7 +137,9 @@ public class LmVocabulary {
    * @return LMVocabulary instance.
    */
   public static LmVocabulary loadFromUtf8File(File utfVocabularyFile) throws IOException {
-    return new LmVocabulary(SimpleTextReader.trimmingUTF8Reader(utfVocabularyFile).asStringList());
+    try (Stream<String> lines = Files.lines(utfVocabularyFile.toPath(), StandardCharsets.UTF_8)) {
+      return new LmVocabulary(lines.map(String::trim).filter(s -> !s.isEmpty()).toList());
+    }
   }
 
   /**

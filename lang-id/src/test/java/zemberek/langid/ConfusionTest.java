@@ -6,6 +6,7 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,7 +17,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import zemberek.core.collections.Histogram;
-import zemberek.core.io.SimpleTextReader;
 import zemberek.core.io.Strings;
 
 public class ConfusionTest {
@@ -195,7 +195,7 @@ public class ConfusionTest {
       if (file.getName().contains("test")) {
         System.out.println(file);
         String langStr = file.getName().substring(0, file.getName().indexOf("-"));
-        String chunk = SimpleTextReader.trimmingUTF8Reader(file).asString();
+        String chunk = Files.readString(file.toPath(), StandardCharsets.UTF_8).trim();
         chunk = Strings.whiteSpacesToSingleSpace(chunk);
         List<String> test = slice(chunk, maxSliceCount, sliceLength);
         //System.out.println(langStr);

@@ -1,12 +1,14 @@
 package zemberek.lm;
 
 import com.google.common.base.Joiner;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
-import zemberek.core.io.SimpleTextWriter;
 
 public class FakeLm {
 
@@ -79,35 +81,43 @@ public class FakeLm {
 
   public void generateArpa(File fileName) throws IOException {
     System.out.println("unigrams = " + unigrams.length);
-    SimpleTextWriter sw = SimpleTextWriter.keepOpenUTF8Writer(fileName);
+    try (BufferedWriter sw = Files.newBufferedWriter(fileName.toPath(), StandardCharsets.UTF_8)) {
         /*
         \data\
         ngram 1= 4
         ngram 2= 3
         ngram 3= 2
         */
-    sw.writeLine("\\data\\");
-    for (int o = 1; o <= order; o++) {
-      sw.writeLine("ngram " + o + "=" + o * unigramLength);
-    }
-    for (int o = 1; o <= order; o++) {
-      FakeGram[] probs = getNgramProbs(o);
-      System.out.println("Validating..");
-      validate(probs);
-      System.out.println("Writing " + o + " grams.");
-      sw.writeLine();
-      sw.writeLine("\\" + o + "-grams:\n");
-      for (FakeGram prob : probs) {
-        if (o < order) {
-          sw.writeLine(String
-              .format(Locale.ENGLISH,"%.4f %s %.4f", prob.prob, Joiner.on(" ").join(prob.vals), prob.backoff));
-        } else {
-          sw.writeLine(String.format(Locale.ENGLISH, "%.4f %s", prob.prob, Joiner.on(" ").join(prob.vals)));
+      sw.write("\\data\\");
+      sw.newLine();
+      for (int o = 1; o <= order; o++) {
+        sw.write("ngram " + o + "=" + o * unigramLength);
+        sw.newLine();
+      }
+      for (int o = 1; o <= order; o++) {
+        FakeGram[] probs = getNgramProbs(o);
+        System.out.println("Validating..");
+        validate(probs);
+        System.out.println("Writing " + o + " grams.");
+        sw.newLine();
+        sw.write("\\" + o + "-grams:\n");
+        sw.newLine();
+        for (FakeGram prob : probs) {
+          if (o < order) {
+            sw.write(String
+                .format(Locale.ENGLISH, "%.4f %s %.4f", prob.prob, Joiner.on(" ").join(prob.vals),
+                    prob.backoff));
+          } else {
+            sw.write(String
+                .format(Locale.ENGLISH, "%.4f %s", prob.prob, Joiner.on(" ").join(prob.vals)));
+          }
+          sw.newLine();
         }
       }
+      sw.newLine();
+      sw.write("\\end\\");
+      sw.newLine();
     }
-    sw.writeLine();
-    sw.writeLine("\\end\\");
   }
 
   public static class FakeGram {

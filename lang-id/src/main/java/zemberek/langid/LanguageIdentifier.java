@@ -8,6 +8,7 @@ import com.google.common.io.Resources;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -15,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import zemberek.core.io.SimpleTextReader;
 import zemberek.core.logging.Log;
 import zemberek.core.math.LogMath;
 import zemberek.langid.model.BaseCharNgramModel;
@@ -60,7 +60,7 @@ public class LanguageIdentifier {
     String languageList = "/models/" + groupId + "/langs.txt";
     try (InputStream is = Resources.getResource(LanguageIdentifier.class, languageList)
         .openStream()) {
-      String langLine = SimpleTextReader.trimmingReader(is, "utf-8").asString().trim();
+      String langLine = new String(is.readAllBytes(), StandardCharsets.UTF_8).trim();
       for (String langStr : Splitter.on(",").omitEmptyStrings().trimResults().split(langLine)) {
         languages.add(langStr);
       }

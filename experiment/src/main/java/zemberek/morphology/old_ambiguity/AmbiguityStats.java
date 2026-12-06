@@ -4,16 +4,17 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Splitter;
 import com.google.common.base.Stopwatch;
 import com.google.common.collect.Maps;
-import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import zemberek.core.collections.Histogram;
-import zemberek.core.io.LineIterator;
-import zemberek.core.io.SimpleTextReader;
 import zemberek.core.text.TextUtil;
 import zemberek.morphology.TurkishMorphology;
 import zemberek.morphology.analysis.WordAnalysis;
@@ -44,11 +45,11 @@ public class AmbiguityStats {
 
   public List<String> readAll(String filename) throws IOException {
     List<String> lines = new ArrayList<>();
-    File file = new File(filename);
-    LineIterator it = SimpleTextReader.trimmingUTF8Reader(file).getLineIterator();
-    while (it.hasNext()) {
-      String quotesHyphensNormalzied = TextUtil.normalizeQuotesHyphens(it.next());
-      lines.add(Joiner.on(" ").join(lexer.tokenizeToStrings(quotesHyphensNormalzied)));
+    try (Stream<String> stream = Files.lines(Path.of(filename), StandardCharsets.UTF_8)) {
+      stream.map(String::trim).filter(s -> !s.isEmpty()).forEach(line -> {
+        String quotesHyphensNormalzied = TextUtil.normalizeQuotesHyphens(line);
+        lines.add(Joiner.on(" ").join(lexer.tokenizeToStrings(quotesHyphensNormalzied)));
+      });
     }
     return lines;
   }

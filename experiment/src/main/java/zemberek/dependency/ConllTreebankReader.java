@@ -3,15 +3,16 @@ package zemberek.dependency;
 import com.google.common.base.Splitter;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Ints;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import zemberek.core.collections.Histogram;
-import zemberek.core.io.SimpleTextReader;
-import zemberek.core.io.SimpleTextWriter;
 
 public class ConllTreebankReader {
 
@@ -27,15 +28,16 @@ public class ConllTreebankReader {
         sentences.add(sentence);
       }
     }
-    SimpleTextWriter.oneShotUTF8Writer(new File("data/treebank/tr/turkish-metu-sabanci-test.txt"))
-        .writeLines(sentences);
+    Files.write(
+        Path.of("data/treebank/tr/turkish-metu-sabanci-test.txt"),
+        sentences,
+        StandardCharsets.UTF_8);
     //reader.generateCrossValidationSets(trainingAll, testAll, new File("data/dp-experiments/10fold"), "default", 10);
   }
 
   public List<DependencySentence> readSentences(File connlFile) throws IOException {
-
     List<DependencySentence> sentences = new ArrayList<>();
-    List<String> lines = new SimpleTextReader(connlFile).asStringList();
+    List<String> lines = Files.readAllLines(connlFile.toPath(), StandardCharsets.UTF_8);
 
     List<DependencyItem> items = new ArrayList<>();
     for (String line : lines) {
@@ -65,39 +67,30 @@ public class ConllTreebankReader {
     int chunkSizeTest = testSentences.size() / split;
 
     for (int i = 0; i < split; i++) {
-      SimpleTextWriter stwTest = SimpleTextWriter
-          .keepOpenUTF8Writer(new File(directory, name + "-test-" + i + ".conll"));
-      SimpleTextWriter stwTrain = SimpleTextWriter
-          .keepOpenUTF8Writer(new File(directory, name + "-train-" + i + ".conll"));
       int start = chunkSizeTest * i;
       int end = start + chunkSizeTest;
       if (i == split - 1) {
         end = testSentences.size();
       }
       List<DependencySentence> testSet = testSentences.subList(start, end);
-      for (DependencySentence dependencySentence : testSet) {
-        stwTest.writeLine(dependencySentence.getAsConnlString());
-        stwTest.writeLine();
-      }
+      saveSentences(testSet, new File(directory, name + "-test-" + i + ".conll"));
+
       LinkedHashSet<DependencySentence> trainingSet = new LinkedHashSet<>(trainingSentences);
       for (DependencySentence dependencySentence : testSet) {
         trainingSet.remove(dependencySentence);
       }
-
-      for (DependencySentence dependencySentence : trainingSet) {
-        stwTrain.writeLine(dependencySentence.getAsConnlString());
-        stwTrain.writeLine();
-      }
+      saveSentences(new ArrayList<>(trainingSet), new File(directory, name + "-train-" + i + ".conll"));
     }
   }
 
   public void saveSentences(List<DependencySentence> sentences, File file) throws IOException {
-    SimpleTextWriter stw = SimpleTextWriter.keepOpenUTF8Writer(file);
-    for (DependencySentence sentence : sentences) {
-      stw.writeLine(sentence.getAsConnlString());
-      stw.writeLine();
+    try (BufferedWriter writer = Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8)) {
+      for (DependencySentence sentence : sentences) {
+        writer.write(sentence.getAsConnlString());
+        writer.newLine();
+        writer.newLine();
+      }
     }
-    stw.close();
   }
 
   public void dumpStats(List<DependencySentence> sentences, File statFile) throws IOException {
@@ -115,31 +108,31 @@ public class ConllTreebankReader {
             .newArrayList(Splitter.on("|").trimResults().omitEmptyStrings().split(item.feats)));
       }
     }
-    SimpleTextWriter writer = SimpleTextWriter.keepOpenUTF8Writer(statFile);
-    writer.writeLine("Sentence count:" + sentences.size());
-    writer.writeLine("\nCoarse POS values:\n");
-    for (CoarsePosTag coarsePo : coarsePos.getSortedList()) {
-      writer.writeLine(coarsePo.getAsConnlValue() + " : " + coarsePos.getCount(coarsePo));
+    try (BufferedWriter writer =
+        Files.newBufferedWriter(statFile.toPath(), StandardCharsets.UTF_8)) {
+      writeLine(writer, "Sentence count:" + sentences.size());
+      writeLine(writer, "\nCoarse POS values:\n");
+      for (CoarsePosTag coarsePo : coarsePos.getSortedList()) {
+        writeLine(writer, coarsePo.getAsConnlValue() + " : " + coarsePos.getCount(coarsePo));
+      }
+      writeLine(writer, "\nPOS values:\n");
+      for (PosTag posTag : pos.getSortedList()) {
+        writeLine(writer, posTag.getAsConnlValue() + " : " + pos.getCount(posTag));
+      }
+      writeLine(writer, "\nDEP Rel values:\n");
+      for (DependencyRelation depRel : depRelations.getSortedList()) {
+        writeLine(writer, depRel.getAsConnlString() + " : " + depRelations.getCount(depRel));
+      }
+      for (String morphItem : morphItems.getSortedList()) {
+        writeLine(writer, morphItem + " : " + morphItems.getCount(morphItem));
+      }
     }
-    writer.writeLine("\nPOS values:\n");
-    for (PosTag posTag : pos.getSortedList()) {
-      writer.writeLine(posTag.getAsConnlValue() + " : " + pos.getCount(posTag));
-    }
-    writer.writeLine("\nDEP Rel values:\n");
-    for (DependencyRelation depRel : depRelations.getSortedList()) {
-      writer.writeLine(depRel.getAsConnlString() + " : " + depRelations.getCount(depRel));
-    }
-    for (String morphItem : morphItems.getSortedList()) {
-      writer.writeLine(morphItem + " : " + morphItems.getCount(morphItem));
-    }
-    writer.close();
   }
 
   public void separateShortAndLongSentences(List<DependencySentence> sentences, int shortAmount)
       throws IOException {
     List<DependencySentence> sentencesToBeSorted = new ArrayList<>(sentences);
     sentencesToBeSorted.sort((o1, o2) -> Ints.compare(o1.items.size(), o2.items.size()));
-    SimpleTextWriter stw = SimpleTextWriter.keepOpenUTF8Writer(new File("shorts.conll"));
     List<DependencySentence> shorts = new ArrayList<>();
     List<DependencySentence> longs = new ArrayList<>();
     for (DependencySentence dependencySentence : sentencesToBeSorted) {
@@ -149,19 +142,12 @@ public class ConllTreebankReader {
         longs.add(dependencySentence);
       }
     }
-    for (DependencySentence dependencySentence : shorts) {
-      stw.writeLine(dependencySentence.getAsConnlString());
-      stw.writeLine();
-    }
-    stw.close();
-
-    stw = SimpleTextWriter.keepOpenUTF8Writer(new File("longs.conll"));
-    for (DependencySentence dependencySentence : longs) {
-      stw.writeLine(dependencySentence.getAsConnlString());
-      stw.writeLine();
-    }
-    stw.close();
+    saveSentences(shorts, new File("shorts.conll"));
+    saveSentences(longs, new File("longs.conll"));
   }
 
-
+  private static void writeLine(BufferedWriter writer, String line) throws IOException {
+    writer.write(line);
+    writer.newLine();
+  }
 }

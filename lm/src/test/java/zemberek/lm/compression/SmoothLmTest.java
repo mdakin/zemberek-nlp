@@ -3,9 +3,12 @@ package zemberek.lm.compression;
 import com.google.common.base.Stopwatch;
 import com.google.common.io.Files;
 import com.google.common.io.Resources;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.concurrent.TimeUnit;
@@ -13,8 +16,6 @@ import org.junit.Assert;
 import org.junit.Ignore;
 import org.junit.Test;
 import zemberek.core.SpaceTabTokenizer;
-import zemberek.core.io.LineIterator;
-import zemberek.core.io.SimpleTextReader;
 import zemberek.core.logging.Log;
 import zemberek.lm.BaseLanguageModel;
 import zemberek.lm.FakeLm;
@@ -217,30 +218,37 @@ public class SmoothLmTest {
     final int gramCount = 1000000;
     int[][] ids = new int[gramCount][order];
     long[] trigrams = new long[gramCount];
-    LineIterator li = SimpleTextReader.trimmingUTF8LineIterator(
-        new File("/home/ahmetaa/data/lm/smoothnlp-test/corpus-lowercase_1000000_2000000"));
     SpaceTabTokenizer tokenizer = new SpaceTabTokenizer();
     int i = 0;
-    while (i < gramCount) {
-      String line = li.next();
-      String[] tokens = tokenizer.split(line);
-      if (tokens.length < order) {
-        continue;
-      }
-      for (int j = 0; j < tokens.length - order - 1; j++) {
-        String[] words = new String[order];
-        System.arraycopy(tokens, j, words, 0, order);
-        int[] indexes = lm.getVocabulary().toIndexes(words);
-        if (!lm.getVocabulary().containsAll(indexes)) {
+    try (BufferedReader reader =
+        java.nio.file.Files.newBufferedReader(
+            Path.of("/home/ahmetaa/data/lm/smoothnlp-test/corpus-lowercase_1000000_2000000"),
+            StandardCharsets.UTF_8)) {
+      String rawLine;
+      while (i < gramCount && (rawLine = reader.readLine()) != null) {
+        String line = rawLine.trim();
+        if (line.isEmpty()) {
           continue;
         }
-        ids[i] = indexes;
-        if (order == 3) {
-          trigrams[i] = lm.getVocabulary().encodeTrigram(indexes);
+        String[] tokens = tokenizer.split(line);
+        if (tokens.length < order) {
+          continue;
         }
-        i++;
-        if (i == gramCount) {
-          break;
+        for (int j = 0; j < tokens.length - order - 1; j++) {
+          String[] words = new String[order];
+          System.arraycopy(tokens, j, words, 0, order);
+          int[] indexes = lm.getVocabulary().toIndexes(words);
+          if (!lm.getVocabulary().containsAll(indexes)) {
+            continue;
+          }
+          ids[i] = indexes;
+          if (order == 3) {
+            trigrams[i] = lm.getVocabulary().encodeTrigram(indexes);
+          }
+          i++;
+          if (i == gramCount) {
+            break;
+          }
         }
       }
     }

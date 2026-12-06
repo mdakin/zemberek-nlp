@@ -8,11 +8,12 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import zemberek.core.io.SimpleTextReader;
 import zemberek.core.text.Regexps;
 
 public class FloatArrays {
@@ -892,7 +893,7 @@ public class FloatArrays {
    * loads float array from file with format: [1 2 3] [4 5 6]
    */
   public static float[][] loadFromText(File input) throws IOException {
-    String wholeThing = new SimpleTextReader(input, "UTF-8").asString();
+    String wholeThing = Files.readString(input.toPath(), StandardCharsets.UTF_8);
     List<String> featureBlocks = Regexps.firstGroupMatches(FEATURE_LINES_PATTERN, wholeThing);
     float[][] result = new float[featureBlocks.size()][];
     int i = 0;
