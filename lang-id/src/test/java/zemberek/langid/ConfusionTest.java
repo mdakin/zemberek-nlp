@@ -6,14 +6,16 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import zemberek.core.collections.Histogram;
-import zemberek.core.io.Files;
 import zemberek.core.io.SimpleTextReader;
 import zemberek.core.io.Strings;
 
@@ -182,8 +184,12 @@ public class ConfusionTest {
   }
 
   List<TestSet> allSets(int maxSliceCount, int sliceLength) throws IOException {
-    List<File> files = Files.crawlDirectory(new File("/home/kodlab/data/language-data/subtitle"));
-    files.addAll(Files.crawlDirectory(new File("/home/kodlab/data/language-data/wiki")));
+    List<File> files = new ArrayList<>();
+    for (String dir : List.of("/home/kodlab/data/language-data/subtitle", "/home/kodlab/data/language-data/wiki")) {
+      try (Stream<Path> stream = Files.walk(Path.of(dir))) {
+        stream.filter(Files::isRegularFile).map(Path::toFile).forEach(files::add);
+      }
+    }
     Map<String, TestSet> testSets = Maps.newHashMap();
     for (File file : files) {
       if (file.getName().contains("test")) {

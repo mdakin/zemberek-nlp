@@ -52,7 +52,10 @@ public class SimpleTextReaderTest {
         .allowMatchingRegexp("^[^#]")
         .ignoreWhiteSpaceLines()
         .trim();
-    List<File> files = Files.crawlDirectory(new File("blah"));
+    List<File> files;
+    try (var stream = java.nio.file.Files.walk(java.nio.file.Path.of("blah"))) {
+      files = stream.filter(java.nio.file.Files::isRegularFile).map(java.nio.file.Path::toFile).toList();
+    }
     for (File file : files) {
       SimpleTextReader sr = template.generateReader(file);
       //....

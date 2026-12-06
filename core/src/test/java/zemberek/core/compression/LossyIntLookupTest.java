@@ -1,10 +1,15 @@
 package zemberek.core.compression;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.Assert;
 import org.junit.Test;
 import zemberek.core.collections.FloatValueMap;
 import zemberek.core.data.CompressedWeights;
 import zemberek.core.hash.MultiLevelMphf;
+import zemberek.core.io.IOUtil;
 
 public class LossyIntLookupTest {
 
@@ -95,5 +100,33 @@ public class LossyIntLookupTest {
     Assert.assertEquals(0f, weights.get("4:", "nonexistent_key_12345"), 0f);
     Assert.assertEquals(0f, weights.get("15:absent1-", "absent2-", "absent3"), 0f);
     Assert.assertEquals(0f, weights.get("15:", "absent1-", "absent2-", "absent3"), 0f);
+  }
+
+  @Test
+  public void checkStreamValidatesMagicAndRewindsMarkableStream() throws Exception {
+    FloatValueMap<String> map = new FloatValueMap<>();
+    map.set("alpha", 1.5f);
+    map.set("beta", -2.25f);
+    Path temp = Files.createTempFile("lossy-lookup", ".bin");
+    try {
+      LossyIntLookup.generate(map).serialize(temp);
+      try (DataInputStream dis = IOUtil.getDataInputStream(temp)) {
+        Assert.assertTrue(LossyIntLookup.checkStream(dis));
+        LossyIntLookup reloaded = LossyIntLookup.deserialize(dis);
+        Assert.assertEquals(1.5f, reloaded.getAsFloat("alpha"), 0f);
+        Assert.assertEquals(-2.25f, reloaded.getAsFloat("beta"), 0f);
+      }
+    } finally {
+      Files.deleteIfExists(temp);
+    }
+
+    try (DataInputStream shortStream =
+        new DataInputStream(new ByteArrayInputStream(new byte[] {1, 2}))) {
+      Assert.assertFalse(LossyIntLookup.checkStream(shortStream));
+    }
+    try (DataInputStream badMagic =
+        new DataInputStream(new ByteArrayInputStream(new byte[] {0, 0, 0, 0}))) {
+      Assert.assertFalse(LossyIntLookup.checkStream(badMagic));
+    }
   }
 }

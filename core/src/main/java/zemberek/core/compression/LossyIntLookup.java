@@ -3,14 +3,13 @@ package zemberek.core.compression;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.PushbackInputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.List;
 import zemberek.core.collections.FloatValueMap;
 import zemberek.core.hash.Mphf;
 import zemberek.core.hash.MultiLevelMphf;
 import zemberek.core.hash.StringHashKeyProvider;
-import zemberek.core.io.Bytes;
 import zemberek.core.io.IOUtil;
 
 /**
@@ -165,15 +164,15 @@ public class LossyIntLookup {
    * Checks if input {@link DataInputStream} [dis] contains a serialized LossyIntLookup.
    */
   public static boolean checkStream(DataInputStream dis) throws IOException {
-    PushbackInputStream pis = new PushbackInputStream(dis, 4);
-    byte[] fourBytes = new byte[4];
-    int c = dis.read(fourBytes);
-    if (c < 4) {
-      return false;
+    boolean markSupported = dis.markSupported();
+    if (markSupported) {
+      dis.mark(4);
     }
-    int magic = Bytes.toInt(fourBytes, true);
-    pis.unread(fourBytes);
-    return magic == MAGIC;
+    byte[] fourBytes = dis.readNBytes(4);
+    if (markSupported) {
+      dis.reset();
+    }
+    return fourBytes.length == 4 && ByteBuffer.wrap(fourBytes).getInt() == MAGIC;
   }
 
   /**
