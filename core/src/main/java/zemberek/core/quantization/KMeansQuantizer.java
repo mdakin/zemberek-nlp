@@ -5,7 +5,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
-import zemberek.core.math.DoubleArrays;
 
 /**
  * This applies a k-means like algorithm to the data points for quantization. It randomly chooses
@@ -31,7 +30,7 @@ public class KMeansQuantizer implements Quantizer {
 
 
   public static KMeansQuantizer generateFromRawData(float[] dataToQuantize, int bits) {
-    return generateFromRawData(DoubleArrays.convert(dataToQuantize), bits);
+    return generateFromRawData(BinningQuantizer.toDoubleArray(dataToQuantize), bits);
   }
 
   /**

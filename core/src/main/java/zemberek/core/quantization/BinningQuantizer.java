@@ -4,7 +4,6 @@ import com.google.common.primitives.Doubles;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
-import zemberek.core.math.DoubleArrays;
 
 /**
  * A Quantizer that applies binning algorithm to input values to put them in a smaller range. There
@@ -21,7 +20,7 @@ public class BinningQuantizer implements Quantizer {
   }
 
   public static BinningQuantizer linearBinning(float[] dataToQuantize, int bits) {
-    return linearBinning(DoubleArrays.convert(dataToQuantize), bits);
+    return linearBinning(toDoubleArray(dataToQuantize), bits);
   }
 
   public static BinningQuantizer linearBinning(double[] dataToQuantize, int bits) {
@@ -78,7 +77,15 @@ public class BinningQuantizer implements Quantizer {
   }
 
   public static BinningQuantizer logCountBinning(float[] dataToQuantize, int counts[], int bits) {
-    return logCountBinning(DoubleArrays.convert(dataToQuantize), counts, bits);
+    return logCountBinning(toDoubleArray(dataToQuantize), counts, bits);
+  }
+
+  static double[] toDoubleArray(float[] values) {
+    double[] result = new double[values.length];
+    for (int i = 0; i < values.length; i++) {
+      result[i] = values[i];
+    }
+    return result;
   }
 
   public static BinningQuantizer logCountBinning(double[] dataToQuantize, int counts[], int bits) {
