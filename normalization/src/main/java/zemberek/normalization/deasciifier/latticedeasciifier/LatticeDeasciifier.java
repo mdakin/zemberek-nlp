@@ -1,10 +1,11 @@
 package zemberek.normalization.deasciifier.latticedeasciifier;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import zemberek.core.turkish.PrimaryPos;
 import zemberek.core.turkish.SecondaryPos;
 import zemberek.morphology.TurkishMorphology;
@@ -19,8 +20,8 @@ import zemberek.normalization.deasciifier.latticedeasciifier.TurkishTextCodec.To
  *
  * <p>Architecture overview:
  * <ol>
- *   <li><b>Stage 1 — Candidate Lattice</b>: Common plain words resolve through a bounded
- *       {@code 32,768}-entry cache; rare, inflected, partial-ASCII, and OOV tokens combine
+ *   <li><b>Stage 1 — Candidate Lattice</b>: Common plain words resolve through a bounded evicting
+ *       {@code 16,384}-entry cache; rare, inflected, partial-ASCII, and OOV tokens combine
  *       {@link MorphologicalCandidateGenerator}, {@link LexiconPriors}, and
  *       {@link CharacterHarmonyModel}.
  *   <li><b>Stage 2 — Pass-1 Trigram Beam Search</b>: Left-to-right Viterbi beam search
@@ -71,7 +72,7 @@ public final class LatticeDeasciifier {
           "edebî");
 
   public static final int DEFAULT_BEAM_WIDTH = 4;
-  private static final int MAX_PLAIN_TOKEN_CACHE = 1_024;
+  private static final int MAX_PLAIN_TOKEN_CACHE = 16_384;
   private static final float[] SINGLE_ZERO_PRIOR = {0.0f};
 
   /** Lattice column for a single token in a sentence. */
@@ -103,7 +104,7 @@ public final class LatticeDeasciifier {
   private final MorphologicalCandidateGenerator morphGenerator;
   private final int beamWidth;
   private final CircumflexMode circumflexMode;
-  private final ConcurrentHashMap<String, CachedPlainToken> plainTokenCache;
+  private final Cache<String, CachedPlainToken> plainTokenCache;
 
   /**
    * Creates a self-contained {@link LatticeDeasciifier} using the bundled default model resource
@@ -161,7 +162,15 @@ public final class LatticeDeasciifier {
 
   LatticeDeasciifier(
       DeasciifierModel model, MorphologicalCandidateGenerator morphGenerator, int beamWidth) {
-    this(model, morphGenerator, beamWidth, DEFAULT_CIRCUMFLEX_MODE, new ConcurrentHashMap<>(1_024));
+    this(
+        model,
+        morphGenerator,
+        beamWidth,
+        DEFAULT_CIRCUMFLEX_MODE,
+        Caffeine.newBuilder()
+            .initialCapacity(1_024)
+            .maximumSize(MAX_PLAIN_TOKEN_CACHE)
+            .build());
   }
 
   private LatticeDeasciifier(
@@ -169,7 +178,7 @@ public final class LatticeDeasciifier {
       MorphologicalCandidateGenerator morphGenerator,
       int beamWidth,
       CircumflexMode circumflexMode,
-      ConcurrentHashMap<String, CachedPlainToken> plainTokenCache) {
+      Cache<String, CachedPlainToken> plainTokenCache) {
     this.model = Objects.requireNonNull(model, "model must not be null");
     this.morphGenerator = Objects.requireNonNull(morphGenerator, "morphGenerator must not be null");
     this.beamWidth = Math.max(1, beamWidth);
@@ -190,7 +199,7 @@ public final class LatticeDeasciifier {
   }
 
   public int cachedTokenCount() {
-    return plainTokenCache.size();
+    return (int) plainTokenCache.estimatedSize();
   }
 
   /** Restores Turkish diacritics on {@code text} while preserving formatting and pinned chars. */
@@ -315,16 +324,13 @@ public final class LatticeDeasciifier {
   }
 
   private CachedPlainToken getOrBuildPlainToken(String asciiLower) {
-    CachedPlainToken existing = plainTokenCache.get(asciiLower);
+    CachedPlainToken existing = plainTokenCache.getIfPresent(asciiLower);
     if (existing != null) {
       return existing;
     }
     CachedPlainToken built = computePlainToken(asciiLower);
-    if (plainTokenCache.size() < MAX_PLAIN_TOKEN_CACHE && asciiLower.length() <= 24) {
-      CachedPlainToken race = plainTokenCache.putIfAbsent(asciiLower, built);
-      if (race != null) {
-        return race;
-      }
+    if (asciiLower.length() <= 24) {
+      plainTokenCache.put(asciiLower, built);
     }
     return built;
   }
