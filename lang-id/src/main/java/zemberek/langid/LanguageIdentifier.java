@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import zemberek.core.hash.MultiLevelMphf;
 import zemberek.core.io.SimpleTextReader;
 import zemberek.core.logging.Log;
 import zemberek.core.math.LogMath;
@@ -402,13 +403,31 @@ public class LanguageIdentifier {
   }
 
   private String identifySamples(String input, int[] samplingPoints) {
-    String[] grams = getGrams(input, samplingPoints);
+    int gramCount = samplingPoints.length;
+    int[] prefixHashes = null;
+    String[] grams = null;
     double max = -Double.MAX_VALUE;
     String maxLanguage = null;
     for (CharNgramLanguageModel model : models.values()) {
       double prob = 0;
-      for (String gram : grams) {
-        prob += model.gramProbability(gram);
+      if (model instanceof CompressedCharNgramModel compressed) {
+        if (prefixHashes == null) {
+          prefixHashes = new int[gramCount * order];
+          for (int i = 0; i < gramCount; i++) {
+            MultiLevelMphf.computePrefixHashes(input, samplingPoints[i], order, prefixHashes, i * order);
+          }
+        }
+        for (int i = 0, hOff = 0; i < gramCount; i++, hOff += order) {
+          prob += compressed.gramProbabilityWithHashes(
+              input, samplingPoints[i], order, prefixHashes, hOff);
+        }
+      } else {
+        if (grams == null) {
+          grams = getGrams(input, samplingPoints);
+        }
+        for (String gram : grams) {
+          prob += model.gramProbability(gram);
+        }
       }
       if (prob > max) {
         max = prob;

@@ -103,6 +103,23 @@ public class MultiLevelMphf implements Mphf {
     return d & 0x7fffffff;
   }
 
+  public static int hash(String data, int start, int len, int seed) {
+    int d = seed > 0 ? seed : INITIAL_HASH_SEED;
+    int end = start + len;
+    for (int i = start; i < end; i++) {
+      d = (d ^ data.charAt(i)) * HASH_MULTIPLIER;
+    }
+    return d & 0x7fffffff;
+  }
+
+  public static void computePrefixHashes(String data, int start, int order, int[] out, int outOff) {
+    int d = INITIAL_HASH_SEED;
+    for (int i = 0; i < order; i++) {
+      d = (d ^ data.charAt(start + i)) * HASH_MULTIPLIER;
+      out[outOff + i] = d & 0x7fffffff;
+    }
+  }
+
   public static int hash(String p1, String p2, int seed) {
     int d = seed > 0 ? seed : INITIAL_HASH_SEED;
     for (int i = 0, n = p1.length(); i < n; i++) {
@@ -350,6 +367,21 @@ public class MultiLevelMphf implements Mphf {
           return hash(key, seed) % hashLevelData[0].keyAmount;
         } else {
           return hashLevelData[i - 1].failedIndexes[hash(key, seed) % hashLevelData[i].keyAmount];
+        }
+      }
+    }
+    throw new IllegalStateException("Cannot be here.");
+  }
+
+  public int get(String key, int start, int len, int initialHash) {
+    for (int i = 0; i < hashLevelData.length; i++) {
+      final int seed = hashLevelData[i].getSeed(initialHash);
+      if (seed != 0) {
+        if (i == 0) {
+          return hash(key, start, len, seed) % hashLevelData[0].keyAmount;
+        } else {
+          return hashLevelData[i - 1].failedIndexes[
+              hash(key, start, len, seed) % hashLevelData[i].keyAmount];
         }
       }
     }

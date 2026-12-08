@@ -10,7 +10,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import zemberek.core.collections.IntIntMap;
-import zemberek.core.collections.IntValueMap;
 import zemberek.core.collections.UIntMap;
 
 /**
@@ -32,7 +31,7 @@ import zemberek.core.collections.UIntMap;
  */
 public final class Deasciifier {
 
-  private static volatile UIntMap<IntValueMap<String>> turkishPatternTable =
+  private static volatile UIntMap<PatternMap> turkishPatternTable =
       getPatternTableFromResource();
 
   private static final IntIntMap turkishAsciifyTable = new IntIntMap(16);
@@ -133,18 +132,22 @@ public final class Deasciifier {
 
   private static boolean turkishMatchPattern(
       final char[] buffer,
-      final IntValueMap<String> dlist,
+      final PatternMap dlist,
       final int point,
-      final int turkishContextSize) {
-    int rank = dlist.size() * 2;
-    final char[] context = turkishGetContext(buffer, turkishContextSize, point);
+      final int turkishContextSize,
+      final char[] context) {
+    int rank = dlist.size * 2;
+    final int contextLength = turkishGetContext(buffer, turkishContextSize, point, context);
     int start = 0;
-    final int contextLength = context.length;
     while (start <= turkishContextSize) {
+      int hash = 0;
+      for (int i = start; i < turkishContextSize; i++) {
+        hash = 31 * hash + context[i];
+      }
       int end = turkishContextSize + 1;
       while (end <= contextLength) {
-        final String s = new String(context, start, end - start);
-        final int r = dlist.get(s);
+        hash = 31 * hash + context[end - 1];
+        final int r = dlist.get(context, start, end - start, hash);
         if (r != 0 && Math.abs(r) < Math.abs(rank)) {
           rank = r;
         }
@@ -155,8 +158,8 @@ public final class Deasciifier {
     return rank > 0;
   }
 
-  private static char[] turkishGetContext(final char[] buffer, final int size, final int point) {
-    char[] s = new char[1 + (2 * size)];
+  private static int turkishGetContext(
+      final char[] buffer, final int size, final int point, final char[] s) {
     Arrays.fill(s, ' ');
     s[size] = 'X';
 
@@ -176,7 +179,7 @@ public final class Deasciifier {
       index++;
     }
 
-    s = Arrays.copyOf(s, i);
+    final int contextLength = i;
 
     index = point - 1;
     i = size - 1;
@@ -197,22 +200,26 @@ public final class Deasciifier {
       }
       index--;
     }
-    return s;
+    return contextLength;
   }
 
-  private static boolean turkishNeedCorrection(final char[] buffer, final char c, final int point,
-      final int turkishContextSize) {
+  private static boolean turkishNeedCorrection(
+      final char[] buffer,
+      final char c,
+      final int point,
+      final int turkishContextSize,
+      final char[] context) {
 
     final int asciified = turkishAsciifyTable.get(c);
     final char tr = asciified != IntIntMap.NO_RESULT ? (char) asciified : c;
 
-    final UIntMap<IntValueMap<String>> patternTable = turkishPatternTable;
-    final IntValueMap<String> pl =
+    final UIntMap<PatternMap> patternTable = turkishPatternTable;
+    final PatternMap pl =
         patternTable != null ? patternTable.get(Character.toLowerCase(tr)) : null;
 
     boolean m = false;
     if (pl != null) {
-      m = turkishMatchPattern(buffer, pl, point, turkishContextSize);
+      m = turkishMatchPattern(buffer, pl, point, turkishContextSize, context);
     }
 
     if (tr == 'I') {
@@ -248,10 +255,11 @@ public final class Deasciifier {
    * @return true if any modification has been made.
    */
   public static boolean deasciify(final char[] buffer, final int length, final int turkishContextSize) {
+    final char[] context = new char[1 + (2 * turkishContextSize)];
     boolean altered = false;
     for (int i = 0; i < length; i++) {
       final char c = buffer[i];
-      if (turkishNeedCorrection(buffer, c, i, turkishContextSize)) {
+      if (turkishNeedCorrection(buffer, c, i, turkishContextSize, context)) {
         buffer[i] = turkishToggleAccent(c);
         altered = true;
       } else {
@@ -271,24 +279,19 @@ public final class Deasciifier {
     return deasciify(buffer, length, 10);
   }
 
-  private static UIntMap<IntValueMap<String>> getPatternTableFromResource() {
+  private static UIntMap<PatternMap> getPatternTableFromResource() {
     final InputStream is = Deasciifier.class.getResourceAsStream("/patterns/turkishPatternTable");
     return getPatternTable(is);
   }
 
   @SuppressWarnings("unchecked")
-  private static UIntMap<IntValueMap<String>> getPatternTable(final InputStream is) {
+  private static UIntMap<PatternMap> getPatternTable(final InputStream is) {
     try (final ObjectInputStream ois = new ObjectInputStream(is)) {
       HashMap<Character, HashMap<String, Integer>> raw =
           (HashMap<Character, HashMap<String, Integer>>) ois.readObject();
-      UIntMap<IntValueMap<String>> result = new UIntMap<>(Math.max(8, raw.size() * 2));
+      UIntMap<PatternMap> result = new UIntMap<>(Math.max(8, raw.size() * 2));
       for (Map.Entry<Character, HashMap<String, Integer>> entry : raw.entrySet()) {
-        HashMap<String, Integer> inner = entry.getValue();
-        IntValueMap<String> compact = new IntValueMap<>(Math.max(4, inner.size() * 2));
-        for (Map.Entry<String, Integer> patternEntry : inner.entrySet()) {
-          compact.put(patternEntry.getKey(), patternEntry.getValue());
-        }
-        result.put(entry.getKey(), compact);
+        result.put(entry.getKey(), new PatternMap(entry.getValue()));
       }
       return result;
     } catch (final Exception e) {
@@ -304,21 +307,84 @@ public final class Deasciifier {
   }
 
   public static void savePatternTable(final String filename) throws IOException {
-    UIntMap<IntValueMap<String>> current = turkishPatternTable;
+    UIntMap<PatternMap> current = turkishPatternTable;
     HashMap<Character, HashMap<String, Integer>> raw = new HashMap<>();
     if (current != null) {
       for (int key : current.getKeyArraySorted()) {
-        IntValueMap<String> compact = current.get(key);
-        HashMap<String, Integer> inner = new HashMap<>(compact.size() * 4 / 3 + 1);
-        for (IntValueMap.Entry<String> entry : compact.iterableEntries()) {
-          inner.put(entry.key, entry.count);
-        }
-        raw.put((char) key, inner);
+        raw.put((char) key, current.get(key).toHashMap());
       }
     }
     try (FileOutputStream f = new FileOutputStream(filename);
         ObjectOutputStream out = new ObjectOutputStream(f)) {
       out.writeObject(raw);
+    }
+  }
+
+  /**
+   * Immutable open-addressed pattern map supporting zero-allocation {@code char[]} slice lookups
+   * with cached {@link String#hashCode()} values to reject misses without chasing string contents.
+   */
+  private static final class PatternMap {
+    final int size;
+    private final String[] keys;
+    private final int[] hashes;
+    private final int[] values;
+    private final int mask;
+
+    PatternMap(Map<String, Integer> raw) {
+      this.size = raw.size();
+      int tableSize = Integer.highestOneBit(Math.max(4, size * 2 - 1)) << 1;
+      this.keys = new String[tableSize];
+      this.hashes = new int[tableSize];
+      this.values = new int[tableSize];
+      this.mask = tableSize - 1;
+      for (Map.Entry<String, Integer> entry : raw.entrySet()) {
+        String key = entry.getKey();
+        int hash = key.hashCode();
+        int slot = (hash ^ (hash >>> 16)) & mask;
+        while (keys[slot] != null) {
+          slot = (slot + 1) & mask;
+        }
+        keys[slot] = key;
+        hashes[slot] = hash;
+        values[slot] = entry.getValue();
+      }
+    }
+
+    int get(char[] buf, int start, int len, int hash) {
+      int slot = (hash ^ (hash >>> 16)) & mask;
+      while (true) {
+        String k = keys[slot];
+        if (k == null) {
+          return 0;
+        }
+        if (hashes[slot] == hash && matches(k, buf, start, len)) {
+          return values[slot];
+        }
+        slot = (slot + 1) & mask;
+      }
+    }
+
+    private static boolean matches(String k, char[] buf, int start, int len) {
+      if (k.length() != len) {
+        return false;
+      }
+      for (int i = 0; i < len; i++) {
+        if (k.charAt(i) != buf[start + i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    HashMap<String, Integer> toHashMap() {
+      HashMap<String, Integer> out = new HashMap<>(size * 4 / 3 + 1);
+      for (int i = 0; i < keys.length; i++) {
+        if (keys[i] != null) {
+          out.put(keys[i], values[i]);
+        }
+      }
+      return out;
     }
   }
 }

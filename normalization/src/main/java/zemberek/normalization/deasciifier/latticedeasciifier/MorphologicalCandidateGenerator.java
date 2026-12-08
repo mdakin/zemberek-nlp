@@ -270,20 +270,18 @@ public final class MorphologicalCandidateGenerator {
       }
       DictionaryItem item = sa.getDictionaryItem();
       boolean informal = sa.containsInformalMorpheme();
-      for (WordGenerator.Result generated : generatorFor(sa).generate(item, sa.getMorphemes())) {
-        String surf = generated.surface.toLowerCase(Turkish.LOCALE);
-        if (surf.length() != asciiLower.length()
-            || !TurkishTextCodec.toAsciiLower(surf).equals(asciiLower)) {
-          continue;
-        }
-        if (informal && isVulgarSurface(surf)) {
-          continue;
-        }
-        collector.register(surf, sa, false, 0);
-
-        String circSurf = projectCircumflexIfPresent(surf, item);
-        if (circSurf != null && TurkishTextCodec.toAsciiLower(circSurf).equals(asciiLower)) {
-          collector.register(circSurf, sa, true, 0);
+      if (item.getReferenceItem() == null && !item.hasAttribute(RootAttribute.Dummy)) {
+        registerPlainSurface(
+            sa.surfaceForm().toLowerCase(Turkish.LOCALE), asciiLower, sa, item, informal, collector);
+      } else {
+        for (WordGenerator.Result generated : generatorFor(sa).generate(item, sa.getMorphemes())) {
+          registerPlainSurface(
+              generated.surface.toLowerCase(Turkish.LOCALE),
+              asciiLower,
+              sa,
+              item,
+              informal,
+              collector);
         }
       }
     }
@@ -297,6 +295,28 @@ public final class MorphologicalCandidateGenerator {
           return cmp != 0 ? cmp : Boolean.compare(a.informal, b.informal);
         });
     return Collections.unmodifiableList(sorted);
+  }
+
+  private void registerPlainSurface(
+      String surf,
+      String asciiLower,
+      SingleAnalysis sa,
+      DictionaryItem item,
+      boolean informal,
+      CandidateCollector collector) {
+    if (surf.length() != asciiLower.length()
+        || !TurkishTextCodec.toAsciiLower(surf).equals(asciiLower)) {
+      return;
+    }
+    if (informal && isVulgarSurface(surf)) {
+      return;
+    }
+    collector.register(surf, sa, false, 0);
+
+    String circSurf = projectCircumflexIfPresent(surf, item);
+    if (circSurf != null && TurkishTextCodec.toAsciiLower(circSurf).equals(asciiLower)) {
+      collector.register(circSurf, sa, true, 0);
+    }
   }
 
   /**

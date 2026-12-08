@@ -30,12 +30,13 @@ public class CompressedCharNgramModel extends BaseCharNgramModel implements Char
   static final double BACK_OFF = -2;
   static final int FINGER_PRINT_MASK = (1 << 16) - 1;
   // all arrays below are 1 based
-  Mphf[] mphfs;
+  MultiLevelMphf[] mphfs;
   ProbData[] gramData;
   DoubleLookup[] lookups;
 
 
-  private CompressedCharNgramModel(int order, String modelId, Mphf[] mphfs, ProbData[] gramData,
+  private CompressedCharNgramModel(
+      int order, String modelId, MultiLevelMphf[] mphfs, ProbData[] gramData,
       DoubleLookup[] lookups) {
     super(modelId, order);
     this.mphfs = mphfs;
@@ -126,21 +127,54 @@ public class CompressedCharNgramModel extends BaseCharNgramModel implements Char
    * @return log Probability
    */
   public double gramProbability(String gram) {
-    if (gram.length() == 0) {
+    int len = gram.length();
+    if (len == 0) {
       return UNK_CHAR_PENALTY;
     }
-    if (gram.length() > order) {
+    if (len > order) {
       throw new IllegalArgumentException("Gram size is larger than order! gramSize="
-          + gram.length() + " but order is:" + order);
+          + len + " but order is:" + order);
     }
-    int o = gram.length();
-    int fingerPrint = MultiLevelMphf.hash(gram, -1);
-    int hash = mphfs[o].get(gram, fingerPrint);
-    if ((fingerPrint & FINGER_PRINT_MASK) == gramData[o].getFP(hash)) {
-      return lookups[o].get(gramData[o].getProbLookupIndex(hash));
-    } else {
-      return BACK_OFF + gramProbability(gram.substring(0, o - 1));
+    int misses = 0;
+    for (int o = len; o >= 1; o--) {
+      int fingerPrint = MultiLevelMphf.hash(gram, 0, o, -1);
+      int hash = mphfs[o].get(gram, 0, o, fingerPrint);
+      if ((fingerPrint & FINGER_PRINT_MASK) == gramData[o].getFP(hash)) {
+        double p = lookups[o].get(gramData[o].getProbLookupIndex(hash));
+        while (misses-- > 0) {
+          p = BACK_OFF + p;
+        }
+        return p;
+      }
+      misses++;
     }
+    double p = UNK_CHAR_PENALTY;
+    while (misses-- > 0) {
+      p = BACK_OFF + p;
+    }
+    return p;
+  }
+
+  public double gramProbabilityWithHashes(
+      String text, int start, int len, int[] prefixHashes, int hOff) {
+    int misses = 0;
+    for (int o = len; o >= 1; o--) {
+      int fingerPrint = prefixHashes[hOff + o - 1];
+      int hash = mphfs[o].get(text, start, o, fingerPrint);
+      if ((fingerPrint & FINGER_PRINT_MASK) == gramData[o].getFP(hash)) {
+        double p = lookups[o].get(gramData[o].getProbLookupIndex(hash));
+        while (misses-- > 0) {
+          p = BACK_OFF + p;
+        }
+        return p;
+      }
+      misses++;
+    }
+    double p = UNK_CHAR_PENALTY;
+    while (misses-- > 0) {
+      p = BACK_OFF + p;
+    }
+    return p;
   }
 
   @Override
