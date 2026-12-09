@@ -113,6 +113,25 @@ public class RuleBasedAnalyzer {
       }
     }
 
+    return analyzeWithCandidates(input, searchInput, checkCircumflex, candidates);
+  }
+
+  /**
+   * Analyzes {@code input} starting exclusively from {@code candidate} without mutating the shared
+   * {@link StemTransitions} table.
+   */
+  List<SingleAnalysis> analyzeWithStem(String input, StemTransition candidate) {
+    if (debugMode) {
+      debugData = new AnalysisDebugData();
+      debugData.input = input;
+    }
+    var searchInput = TurkishAlphabet.INSTANCE.normalizeCircumflex(input);
+    return analyzeWithCandidates(
+        input, searchInput, searchInput != input && !asciiTolerant, List.of(candidate));
+  }
+
+  private List<SingleAnalysis> analyzeWithCandidates(
+      String input, String searchInput, boolean checkCircumflex, List<StemTransition> candidates) {
     if (candidates.isEmpty()) {
       return new ArrayList<>(0);
     }

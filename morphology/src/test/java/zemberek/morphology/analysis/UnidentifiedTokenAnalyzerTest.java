@@ -152,4 +152,127 @@ public class UnidentifiedTokenAnalyzerTest {
         SecondaryPos.RomanNumeral,
         roman.getAnalysisResults().get(0).getDictionaryItem().secondaryPos);
   }
+
+  @Test
+  public void foreignProperNounOrthographicHarmonyFallback() {
+    TurkishMorphology morphology = TurkishMorphology.builder()
+        .setLexicon(RootLexicon.fromLines(
+            "Denver [Pr:denvır]",
+            "Baltimore [Pr:baltimor]",
+            "Seattle [Pr:siyatıl]",
+            "Apple [Pr:epıl]",
+            "Burton [Pr:börtın]",
+            "Clinton [Pr:klintın]",
+            "Stockholm [Pr:stokhölm]",
+            "Thatcher [Pr:teçır]",
+            "Charles [Pr:çarls]",
+            "YouTube [Pr:yutub]",
+            "ByteDance [Pr:baytdens,baytdans]",
+            "File [Pr:fayl]",
+            "file",
+            "Ankara",
+            "Bilal [A:InverseHarmony]",
+            "IDEAL [A:LocaleEn, InverseHarmony]"))
+        .disableCache()
+        .build();
+
+    // 1. Orthographic inflections of foreign proper nouns with phonetic [Pr:...] succeed as
+    // Runtime ProperNoun analyses with the canonical lexicon lemma and true Turkish Case.
+    String[][] orthoCases = {
+        {"Denver'den", "Denver", "Abl"},
+        {"Denver'de", "Denver", "Loc"},
+        {"Baltimore'ye", "Baltimore", "Dat"},
+        {"Baltimore'de", "Baltimore", "Loc"},
+        {"Seattle'ye", "Seattle", "Dat"},
+        {"Apple'de", "Apple", "Loc"},
+        {"Apple'ye", "Apple", "Dat"},
+        {"Burton'un", "Burton", "Gen"},
+        {"Clinton'u", "Clinton", "Acc"},
+        {"Stockholm'dan", "Stockholm", "Abl"},
+        {"Thatcher'e", "Thatcher", "Dat"},
+        {"Charles'e", "Charles", "Dat"},
+        {"YouTube'de", "YouTube", "Loc"},
+        {"YOUTUBE'DE", "YouTube", "Loc"},
+        {"ByteDance'ye", "ByteDance", "Dat"},
+    };
+    for (String[] tc : orthoCases) {
+      WordAnalysis wa = morphology.analyze(tc[0]);
+      Assert.assertTrue("Expected orthographic fallback analysis for " + tc[0], wa.isCorrect());
+      SingleAnalysis best = wa.getAnalysisResults().get(0);
+      Assert.assertTrue("Expected Runtime attribute on fallback for " + tc[0], best.isRuntime());
+      Assert.assertEquals(tc[1], best.getDictionaryItem().lemma);
+      Assert.assertEquals(SecondaryPos.ProperNoun, best.getDictionaryItem().secondaryPos);
+      Assert.assertTrue(
+          "Expected case " + tc[2] + " in " + best.formatLong(),
+          best.getMorphemes().stream().anyMatch(m -> m.id.equals(tc[2])));
+    }
+
+    // 1b. Homograph with a Turkish common noun still adds the orthographic ProperNoun fallback.
+    WordAnalysis homograph = morphology.analyze("File'de");
+    Assert.assertTrue(homograph.stream().anyMatch(
+        a -> a.getDictionaryItem().secondaryPos == SecondaryPos.ProperNoun
+            && a.isRuntime()
+            && a.getDictionaryItem().lemma.equals("File")));
+
+    // 2. Canonical phonetic inflections remain intact and non-runtime (lexicon transitions untouched).
+    for (String phonetic : new String[]{
+        "Denver'dan", "Baltimore'a", "Seattle'a", "Apple'da", "Clinton'a", "YouTube'da", "ByteDance'a"
+    }) {
+      WordAnalysis wa = morphology.analyze(phonetic);
+      Assert.assertTrue("Expected lexical phonetic analysis for " + phonetic, wa.isCorrect());
+      Assert.assertTrue(
+          "Expected non-runtime lexicon analysis for " + phonetic,
+          wa.getAnalysisResults().stream().anyMatch(a -> !a.isRuntime()));
+    }
+
+    // 3. Native proper nouns, InverseHarmony proper nouns, and garbage endings must NOT bypass rules.
+    Assert.assertFalse(morphology.analyze("Ankara'ye").isCorrect());
+    Assert.assertFalse(morphology.analyze("Bilal'a").isCorrect());
+    Assert.assertFalse(morphology.analyze("IDEAL'da").isCorrect());
+    Assert.assertFalse(morphology.analyze("Denver'xyz").isCorrect());
+
+    // 4. CoNLL-U projection emits clean lemma and true Case instead of UNKNOWN -> Case=Nom.
+    var formatter = zemberek.morphology.analysis.format.ConlluFormatter.bounDefault();
+    var sentence = formatter.projectSentence(
+        morphology.analyzeAndDisambiguate("Denver'den Baltimore'ye Apple'de"));
+    Assert.assertEquals("Denver", sentence.tokens().get(0).lemma());
+    Assert.assertEquals("PROPN", sentence.tokens().get(0).upos());
+    Assert.assertTrue(sentence.tokens().get(0).feats().contains("Case=Abl"));
+    Assert.assertEquals("Baltimore", sentence.tokens().get(1).lemma());
+    Assert.assertTrue(sentence.tokens().get(1).feats().contains("Case=Dat"));
+    Assert.assertEquals("Apple", sentence.tokens().get(2).lemma());
+    Assert.assertTrue(sentence.tokens().get(2).feats().contains("Case=Loc"));
+  }
+
+  @Test
+  public void defaultLexiconForeignProperNounOrthographicFallback() {
+    TurkishMorphology morphology = TurkishMorphology.createWithDefaults();
+    String[][] realCases = {
+        {"Denver'den", "Denver", "Abl"},
+        {"Baltimore'ye", "Baltimore", "Dat"},
+        {"Seattle'ye", "Seattle", "Dat"},
+        {"Apple'de", "Apple", "Loc"},
+        {"Google'de", "Google", "Loc"},
+        {"Twitter'de", "Twitter", "Loc"},
+        {"Burton'un", "Burton", "Gen"},
+        {"Clinton'u", "Clinton", "Acc"},
+        {"Stockholm'dan", "Stockholm", "Abl"},
+        {"Thatcher'e", "Thatcher", "Dat"},
+        {"Charles'e", "Charles", "Dat"},
+        {"YouTube'de", "YouTube", "Loc"},
+        {"ByteDance'ye", "ByteDance", "Dat"},
+    };
+    for (String[] tc : realCases) {
+      WordAnalysis wa = morphology.analyze(tc[0]);
+      Assert.assertTrue("Expected analysis for " + tc[0], wa.isCorrect());
+      Assert.assertTrue(
+          "Expected ProperNoun with lemma " + tc[1] + " and case " + tc[2] + " for " + tc[0],
+          wa.stream().anyMatch(a ->
+              a.getDictionaryItem().secondaryPos == SecondaryPos.ProperNoun
+                  && a.getDictionaryItem().lemma.equals(tc[1])
+                  && a.getMorphemes().stream().anyMatch(m -> m.id.equals(tc[2]))));
+    }
+    Assert.assertFalse(morphology.analyze("Ankara'ye").isCorrect());
+    Assert.assertFalse(morphology.analyze("Senegal'a").isCorrect());
+  }
 }

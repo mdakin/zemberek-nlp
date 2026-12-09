@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import zemberek.core.turkish.PhoneticAttribute;
 import zemberek.core.turkish.PrimaryPos;
 import zemberek.core.turkish.RootAttribute;
 import zemberek.core.turkish.SecondaryPos;
@@ -18,6 +19,8 @@ import zemberek.morphology.analysis.tr.TurkishNumbers;
 import zemberek.morphology.analysis.tr.TurkishNumeralEndingMachine;
 import zemberek.morphology.lexicon.DictionaryItem;
 import zemberek.morphology.lexicon.RootLexicon;
+import zemberek.morphology.morphotactics.AttributeSet;
+import zemberek.morphology.morphotactics.StemTransition;
 import zemberek.tokenization.Token;
 
 
@@ -222,7 +225,8 @@ public class UnidentifiedTokenAnalyzer {
       return result;
     }
 
-    boolean itemDoesNotExist = !lexicon.containsItem(item);
+    DictionaryItem existing = findExistingLexiconItem(item, stem, secondaryPos);
+    boolean itemDoesNotExist = existing == null;
     if (itemDoesNotExist) {
       item.attributes.add(RootAttribute.Runtime);
       analyzer.getStemTransitions().addDictionaryItem(item);
@@ -239,7 +243,71 @@ public class UnidentifiedTokenAnalyzer {
         .filter(noQuotesParse -> noQuotesParse.getStem().equals(stemNormalized))
         .collect(Collectors.toList());
 
+    // Orthographic harmony fallback for foreign proper nouns in the lexicon whose phonetic
+    // pronunciation differs from their Turkish spelling (e.g. Denver [Pr:denvır] -> Denver'den,
+    // Baltimore [Pr:baltimor] -> Baltimore'ye, Seattle [Pr:siyatıl] -> Seattle'ye).
+    boolean hasProperNounAnalysis = analyses.stream()
+        .anyMatch(a -> a.getDictionaryItem().secondaryPos == SecondaryPos.ProperNoun);
+    if (!hasProperNounAnalysis
+        && existing != null
+        && secondaryPos == SecondaryPos.ProperNoun
+        && existing.hasDifferentPronunciation()
+        && !existing.pronunciation.equals(pronunciation)
+        && !existing.alternativePronunciations.contains(pronunciation)) {
+      List<SingleAnalysis> fallback =
+          analyzeOrthographicFallback(existing, stemNormalized, pronunciation, toParse);
+      if (!fallback.isEmpty()) {
+        if (analyses.isEmpty()) {
+          analyses = fallback;
+        } else {
+          analyses.addAll(fallback);
+        }
+      }
+    }
+
     return analyses;
+  }
+
+  private DictionaryItem findExistingLexiconItem(
+      DictionaryItem candidate, String rawStem, SecondaryPos secondaryPos) {
+    DictionaryItem existing = lexicon.getItemById(candidate.id);
+    if (existing == null && !rawStem.equals(candidate.lemma)) {
+      existing = lexicon.getItemById(
+          DictionaryItem.generateId(rawStem, PrimaryPos.Noun, secondaryPos, 0));
+    }
+    if (existing == null && secondaryPos == SecondaryPos.ProperNoun) {
+      for (StemTransition st : analyzer.getStemTransitions().getPrefixMatches(candidate.root, false)) {
+        if (st.surface.equals(candidate.root)
+            && st.item.primaryPos == PrimaryPos.Noun
+            && st.item.secondaryPos == SecondaryPos.ProperNoun
+            && (st.item.root.equals(candidate.root) || st.item.hasAttribute(RootAttribute.LocaleEn))) {
+          return st.item;
+        }
+      }
+    }
+    return existing;
+  }
+
+  private List<SingleAnalysis> analyzeOrthographicFallback(
+      DictionaryItem existing, String stemNormalized, String pronunciation, String toParse) {
+    DictionaryItem fallbackItem = new DictionaryItem(
+        existing.lemma,
+        stemNormalized,
+        pronunciation,
+        PrimaryPos.Noun,
+        SecondaryPos.ProperNoun);
+    fallbackItem.attributes.add(RootAttribute.Runtime);
+    if (existing.hasAttribute(RootAttribute.LocaleEn)) {
+      fallbackItem.attributes.add(RootAttribute.LocaleEn);
+    }
+    AttributeSet<PhoneticAttribute> phoneticAttrs =
+        AttributesHelper.getMorphemicAttributes(pronunciation);
+    StemTransition fallbackStem = new StemTransition(
+        stemNormalized,
+        fallbackItem,
+        phoneticAttrs,
+        analyzer.getMorphotactics().getRootState(fallbackItem, phoneticAttrs));
+    return analyzer.analyzeWithStem(toParse, fallbackStem);
   }
 
   PronunciationGuesser guesser = new PronunciationGuesser();
