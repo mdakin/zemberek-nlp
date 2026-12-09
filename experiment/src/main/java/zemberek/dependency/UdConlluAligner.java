@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import zemberek.core.logging.Log;
 import zemberek.morphology.TurkishMorphology;
@@ -25,9 +26,11 @@ import zemberek.morphology.analysis.WordAnalysis;
 import zemberek.morphology.analysis.format.ConlluFormatter;
 import zemberek.morphology.analysis.format.ConlluFormatter.Dialect;
 import zemberek.morphology.analysis.format.ConlluFormatter.MwtMode;
+import zemberek.morphology.analysis.format.ConlluMwtSpan;
 import zemberek.morphology.analysis.format.ConlluSentence;
 import zemberek.morphology.analysis.format.ConlluToken;
 import zemberek.tokenization.TurkishSentenceExtractor;
+import zemberek.tokenization.TurkishTokenizer;
 
 /**
  * Projects Universal Dependencies v2 CoNLL-U treebanks (e.g. {@code UD_Turkish-BOUN}) and
@@ -291,6 +294,20 @@ public final class UdConlluAligner {
   public int projectRawTextFile(
       Path inputText, Path outputConllu, boolean segmentParagraphs, int maxSentences)
       throws IOException {
+    return projectRawTextFile(inputText, outputConllu, segmentParagraphs, maxSentences, false);
+  }
+
+  /**
+   * Projects raw Turkish text lines into CoNLL-U format, optionally using the
+   * {@link TurkishTokenizer#UD_BOUN} tokenization profile.
+   */
+  public int projectRawTextFile(
+      Path inputText,
+      Path outputConllu,
+      boolean segmentParagraphs,
+      int maxSentences,
+      boolean udTokenize)
+      throws IOException {
     if (outputConllu.getParent() != null) {
       Files.createDirectories(outputConllu.getParent());
     }
@@ -314,7 +331,9 @@ public final class UdConlluAligner {
           if (s.isEmpty()) {
             continue;
           }
-          SentenceAnalysis sa = morphology.analyzeAndDisambiguate(s);
+          SentenceAnalysis sa = udTokenize
+              ? morphology.analyzeAndDisambiguate(s, TurkishTokenizer.UD_BOUN)
+              : morphology.analyzeAndDisambiguate(s);
           if (sa.size() == 0) {
             continue;
           }
@@ -333,17 +352,184 @@ public final class UdConlluAligner {
     return count;
   }
 
+  /**
+   * Randomly collapses eligible 2-token bound copula / {@code -ki} Multi-Word Tokens back into
+   * single unsplit tokens (re-projected via Zemberek's unsplit morphology and with all syntactic
+   * {@code ID}/{@code HEAD} references cleanly remapped) so student models generalize across both
+   * split and unsplit treebank conventions.
+   */
+  public List<ConlluSentence> applyMwtUnsplitDropout(
+      List<ConlluSentence> sentences, double dropoutRate, Random rng) {
+    if (dropoutRate <= 0.0 || sentences.isEmpty()) {
+      return sentences;
+    }
+    List<ConlluSentence> out = new ArrayList<>(sentences.size());
+    for (ConlluSentence sent : sentences) {
+      out.add(collapseSelectedMwts(sent, dropoutRate, rng));
+    }
+    return out;
+  }
+
+  public ConlluSentence collapseSelectedMwts(
+      ConlluSentence sentence, double dropoutRate, Random rng) {
+    if (dropoutRate <= 0.0 || sentence.mwtSpans().isEmpty()) {
+      return sentence;
+    }
+    List<ConlluToken> tokens = sentence.tokens();
+    int n = tokens.size();
+    int[] childCount = new int[n + 1];
+    for (ConlluToken t : tokens) {
+      if (t.head() >= 1 && t.head() <= n) {
+        childCount[t.head()]++;
+      }
+    }
+
+    // Select eligible 2-token bound copula / -ki MWTs where t2 attaches to t1 with no children.
+    Map<Integer, ConlluMwtSpan> collapseByStart = new HashMap<>();
+    for (ConlluMwtSpan mwt : sentence.mwtSpans()) {
+      if (mwt.endId() != mwt.startId() + 1) {
+        continue;
+      }
+      ConlluToken t1 = sentence.tokenById(mwt.startId());
+      ConlluToken t2 = sentence.tokenById(mwt.endId());
+      if (t1 == null || t2 == null) {
+        continue;
+      }
+      if (t2.head() == t1.id()
+          && childCount[t2.id()] == 0
+          && isDropoutEligibleEnclitic(t2)
+          && rng.nextDouble() < dropoutRate) {
+        collapseByStart.put(mwt.startId(), mwt);
+      }
+    }
+    if (collapseByStart.isEmpty()) {
+      return sentence;
+    }
+
+    // Build oldId -> newId mapping (collapsed enclitic IDs remap to their host's new ID).
+    int[] oldToNew = new int[n + 1];
+    int nextId = 1;
+    for (int oldId = 1; oldId <= n; oldId++) {
+      ConlluMwtSpan collapsed = collapseByStart.get(oldId - 1);
+      if (collapsed != null) {
+        oldToNew[oldId] = oldToNew[oldId - 1];
+      } else {
+        oldToNew[oldId] = nextId++;
+      }
+    }
+
+    // Re-analyze collapsed surface words in full-sentence context to get authentic unsplit Zemberek
+    // morphology (LEMMA/UPOS/XPOS/FEATS) for each merged token.
+    List<String> surfaceForms = new ArrayList<>();
+    Map<Integer, Integer> collapsedStartToSurfaceIdx = new HashMap<>();
+    int wi = 0;
+    while (wi < n) {
+      ConlluToken tok = tokens.get(wi);
+      ConlluMwtSpan collapsed = collapseByStart.get(tok.id());
+      if (collapsed != null) {
+        collapsedStartToSurfaceIdx.put(tok.id(), surfaceForms.size());
+        surfaceForms.add(collapsed.form());
+        wi += 2;
+      } else {
+        surfaceForms.add(tok.form());
+        wi++;
+      }
+    }
+    List<WordAnalysis> analyzed = new ArrayList<>(surfaceForms.size());
+    for (String f : surfaceForms) {
+      analyzed.add(morphology.analyze(f));
+    }
+    String sentText = (sentence.text() != null && !sentence.text().isEmpty())
+        ? sentence.text()
+        : String.join(" ", surfaceForms);
+    SentenceAnalysis disamb = morphology.disambiguate(sentText, analyzed);
+
+    List<ConlluToken> mergedTokens = new ArrayList<>(nextId - 1);
+    int idx = 0;
+    while (idx < n) {
+      ConlluToken tok = tokens.get(idx);
+      ConlluMwtSpan collapsed = collapseByStart.get(tok.id());
+      if (collapsed != null) {
+        int newId = oldToNew[tok.id()];
+        int newHead = tok.head() >= 0 && tok.head() <= n ? oldToNew[tok.head()] : tok.head();
+        int surfIdx = collapsedStartToSurfaceIdx.get(tok.id());
+        SingleAnalysis best = disamb.getWordAnalyses().get(surfIdx).getBestAnalysis();
+        ConlluToken proj = formatter.projectSingle(newId, collapsed.form(), best);
+        mergedTokens.add(new ConlluToken(
+            newId,
+            collapsed.form(),
+            proj.lemma(),
+            proj.upos(),
+            proj.xpos(),
+            proj.feats(),
+            newHead,
+            tok.deprel(),
+            "_",
+            collapsed.misc(),
+            tok.sourceWordIndex()));
+        idx += 2;
+      } else {
+        int newId = oldToNew[tok.id()];
+        int newHead = tok.head() >= 0 && tok.head() <= n ? oldToNew[tok.head()] : tok.head();
+        mergedTokens.add(new ConlluToken(
+            newId,
+            tok.form(),
+            tok.lemma(),
+            tok.upos(),
+            tok.xpos(),
+            tok.feats(),
+            newHead,
+            tok.deprel(),
+            tok.deps(),
+            tok.misc(),
+            tok.sourceWordIndex()));
+        idx++;
+      }
+    }
+
+    List<ConlluMwtSpan> remainingMwts = new ArrayList<>(sentence.mwtSpans().size());
+    for (ConlluMwtSpan mwt : sentence.mwtSpans()) {
+      if (!collapseByStart.containsKey(mwt.startId())) {
+        remainingMwts.add(new ConlluMwtSpan(
+            oldToNew[mwt.startId()],
+            oldToNew[mwt.endId()],
+            mwt.form(),
+            mwt.misc(),
+            mwt.sourceWordIndex()));
+      }
+    }
+    return new ConlluSentence(sentence.sentId(), sentence.text(), mergedTokens, remainingMwts);
+  }
+
+  private static boolean isDropoutEligibleEnclitic(ConlluToken t2) {
+    if ("AUX".equals(t2.upos())) {
+      return "Zero".equals(t2.xpos()) || "Conv".equals(t2.xpos());
+    }
+    return "PART".equals(t2.upos()) && "Attr".equals(t2.xpos());
+  }
+
   private List<ConlluToken> projectGoldSubtokensFallback(List<ConlluToken> goldSubtokens) {
     if (goldSubtokens.isEmpty()) {
       return Collections.emptyList();
     }
+    ConlluToken[] directRescued = new ConlluToken[goldSubtokens.size()];
     List<WordAnalysis> subAnalyses = new ArrayList<>(goldSubtokens.size());
     StringBuilder joined = new StringBuilder();
     for (int i = 0; i < goldSubtokens.size(); i++) {
       if (i > 0) {
         joined.append(' ');
       }
-      String form = goldSubtokens.get(i).form();
+      ConlluToken gTok = goldSubtokens.get(i);
+      String form = gTok.form();
+      if (i > 0) {
+        ConlluToken dirToken = tryRescueBoundCopulaDir(gTok, formatter.getDialect());
+        if (dirToken != null) {
+          directRescued[i] = dirToken;
+          joined.append("idi");
+          subAnalyses.add(morphology.analyze("idi"));
+          continue;
+        }
+      }
       WordAnalysis wa = morphology.analyze(form);
       String queryForm = form;
       if (i > 0 && isAllUnknown(wa)) {
@@ -362,11 +548,47 @@ public final class UdConlluAligner {
     SentenceAnalysis disamb = morphology.disambiguate(joined.toString(), subAnalyses);
     List<ConlluToken> projected = new ArrayList<>(goldSubtokens.size());
     for (int i = 0; i < goldSubtokens.size(); i++) {
+      if (directRescued[i] != null) {
+        projected.add(directRescued[i]);
+        continue;
+      }
       ConlluToken gTok = goldSubtokens.get(i);
       SingleAnalysis best = disamb.getWordAnalyses().get(i).getBestAnalysis();
       projected.add(formatter.projectSingle(gTok.id(), gTok.form(), best));
     }
     return projected;
+  }
+
+  /**
+   * Rescues split Turkish {@code -dIr} copular enclitics ({@code dir, dır, dur, dür, tir, tır,
+   * tur, tür} and plural {@code -dIrlAr}) inside MWT fallback before standalone lexical analysis
+   * mis-parses them as nouns/adverbs/verbs (e.g. {@code tur} "tour", {@code tür} "species",
+   * {@code dır} "chatter", {@code dur} "stop") or {@code X}.
+   */
+  static ConlluToken tryRescueBoundCopulaDir(ConlluToken gTok, Dialect dialect) {
+    String subForm = gTok.form();
+    if (subForm == null || subForm.length() < 3) {
+      return null;
+    }
+    String s = subForm.toLowerCase(zemberek.core.turkish.Turkish.LOCALE);
+    boolean plural = false;
+    if (s.length() == 6 && (s.endsWith("lar") || s.endsWith("ler"))) {
+      s = s.substring(0, 3);
+      plural = true;
+    }
+    if (s.length() != 3) {
+      return null;
+    }
+    char c0 = s.charAt(0);
+    if ((c0 != 'd' && c0 != 't') || !isHighVowel(s.charAt(1)) || s.charAt(2) != 'r') {
+      return null;
+    }
+    String number = plural ? "Plur" : "Sing";
+    String feats = dialect == Dialect.UD_IMST
+        ? "Mood=Gen|Number=" + number + "|Person=3|Polarity=Pos|Tense=Pres"
+        : "Mood=Gen|Number=" + number + "|Person=3|Tense=Pres";
+    return ConlluToken.ofMorphology(
+        gTok.id(), gTok.form(), "i", "AUX", "Zero", feats, "_", gTok.sourceWordIndex());
   }
 
   private static boolean isAllUnknown(WordAnalysis wa) {
@@ -461,6 +683,9 @@ public final class UdConlluAligner {
     MwtMode mwtMode = MwtMode.COPULA_AND_KI;
     boolean strictOnly = false;
     boolean segmentParagraphs = false;
+    boolean udTokenize = false;
+    double mwtUnsplitDropout = 0.0;
+    long seed = 42L;
     int maxSentences = -1;
     int topN = 20;
 
@@ -484,6 +709,9 @@ public final class UdConlluAligner {
         }
         case "--strict-only" -> strictOnly = true;
         case "--segment" -> segmentParagraphs = true;
+        case "--ud-tokenize" -> udTokenize = true;
+        case "--mwt-unsplit-dropout" -> mwtUnsplitDropout = Double.parseDouble(args[++i]);
+        case "--seed" -> seed = Long.parseLong(args[++i]);
         case "--max-sentences" -> maxSentences = Integer.parseInt(args[++i]);
         case "--top" -> topN = Integer.parseInt(args[++i]);
         case "--help", "-h" -> {
@@ -512,7 +740,7 @@ public final class UdConlluAligner {
         throw new IllegalArgumentException("--output is required with --project-text");
       }
       int projected = aligner.projectRawTextFile(
-          projectText, outputConllu, segmentParagraphs, maxSentences);
+          projectText, outputConllu, segmentParagraphs, maxSentences, udTokenize);
       Log.info("Projected %d sentences from %s -> %s", projected, projectText, outputConllu);
       return;
     }
@@ -522,6 +750,10 @@ public final class UdConlluAligner {
       gold = gold.subList(0, maxSentences);
     }
     AlignmentResult result = aligner.alignTreebank(gold, strictOnly);
+    List<ConlluSentence> exportSentences = mwtUnsplitDropout > 0.0
+        ? aligner.applyMwtUnsplitDropout(
+            result.alignedSentences(), mwtUnsplitDropout, new Random(seed))
+        : result.alignedSentences();
     String report = result.stats().formatReport(topN);
     System.out.print(report);
 
@@ -536,9 +768,8 @@ public final class UdConlluAligner {
         Files.createDirectories(outputConllu.getParent());
       }
       Files.writeString(
-          outputConllu, ConlluSentence.formatAll(result.alignedSentences()), StandardCharsets.UTF_8);
-      Log.info("Wrote %d aligned sentences to %s",
-          result.alignedSentences().size(), outputConllu);
+          outputConllu, ConlluSentence.formatAll(exportSentences), StandardCharsets.UTF_8);
+      Log.info("Wrote %d aligned sentences to %s", exportSentences.size(), outputConllu);
     }
   }
 
@@ -548,11 +779,12 @@ public final class UdConlluAligner {
           Align & audit a gold UD CoNLL-U treebank:
             UdConlluAligner --input <gold.conllu> [--output <aligned.conllu>] [--report <audit.txt>]
                             [--dialect boun|imst] [--mwt copula_and_ki|copula_only|none]
+                            [--mwt-unsplit-dropout 0.15] [--seed 42]
                             [--strict-only] [--max-sentences N] [--top 20]
 
           Project unlabeled Turkish text into CoNLL-U (for distillation):
             UdConlluAligner --project-text <sentences.txt> --output <projected.conllu>
-                            [--segment] [--dialect boun|imst] [--max-sentences N]
+                            [--segment] [--ud-tokenize] [--dialect boun|imst] [--max-sentences N]
         """);
   }
 }

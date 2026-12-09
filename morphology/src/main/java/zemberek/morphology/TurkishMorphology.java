@@ -258,9 +258,18 @@ public class TurkishMorphology {
   }
 
   public List<WordAnalysis> analyzeSentence(String sentence) {
+    return analyzeSentence(sentence, this.tokenizer);
+  }
+
+  /**
+   * Tokenizes and analyzes a sentence using a custom {@link TurkishTokenizer} profile (such as
+   * {@link TurkishTokenizer#UD_BOUN}) without rebuilding this {@link TurkishMorphology} instance.
+   */
+  public List<WordAnalysis> analyzeSentence(String sentence, TurkishTokenizer customTokenizer) {
+    TurkishTokenizer active = customTokenizer != null ? customTokenizer : this.tokenizer;
     String normalized = TextUtil.normalizeQuotesHyphens(sentence);
     List<WordAnalysis> result = new ArrayList<>();
-    for (Token token : tokenizer.tokenize(normalized)) {
+    for (Token token : active.tokenize(normalized)) {
       result.add(analyze(token));
     }
     return result;
@@ -278,6 +287,15 @@ public class TurkishMorphology {
    */
   public SentenceAnalysis analyzeAndDisambiguate(String sentence) {
     return disambiguate(sentence, analyzeSentence(sentence));
+  }
+
+  /**
+   * Applies morphological analysis and disambiguation to a sentence using a custom
+   * {@link TurkishTokenizer} profile.
+   */
+  public SentenceAnalysis analyzeAndDisambiguate(
+      String sentence, TurkishTokenizer customTokenizer) {
+    return disambiguate(sentence, analyzeSentence(sentence, customTokenizer));
   }
 
   public AnalysisCache getCache() {
