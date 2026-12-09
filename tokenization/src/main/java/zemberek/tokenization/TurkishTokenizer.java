@@ -29,10 +29,29 @@ public class TurkishTokenizer {
       .ignoreTypes(Token.Type.NewLine, Token.Type.SpaceTab)
       .build();
 
-  private final long acceptedTypeBits;
+  /**
+   * Optional Universal Dependencies ({@code UD_Turkish-BOUN}) tokenization profile that splits
+   * internal hyphenated compounds ({@code Türk-İş -> Türk, -, İş}; {@code 4-5 -> 4, -, 5}) and
+   * preserves adjacent quote/parenthesis+period clusters ({@code ."}, {@code ..."}, {@code .)}).
+   */
+  public static final TurkishTokenizer UD_BOUN = builder()
+      .acceptAll()
+      .ignoreTypes(Token.Type.NewLine, Token.Type.SpaceTab)
+      .splitHyphenatedWords()
+      .mergeQuotePeriodClusters()
+      .build();
 
-  private TurkishTokenizer(long acceptedTypeBits) {
+  private final long acceptedTypeBits;
+  private final boolean splitHyphenatedWords;
+  private final boolean mergeQuotePeriodClusters;
+
+  private TurkishTokenizer(
+      long acceptedTypeBits,
+      boolean splitHyphenatedWords,
+      boolean mergeQuotePeriodClusters) {
     this.acceptedTypeBits = acceptedTypeBits;
+    this.splitHyphenatedWords = splitHyphenatedWords;
+    this.mergeQuotePeriodClusters = mergeQuotePeriodClusters;
   }
 
   public static Builder builder() {
@@ -89,15 +108,22 @@ public class TurkishTokenizer {
   }
 
   public Iterator<Token> getTokenIterator(String input) {
-    return new TokenIterator(this, lexerInstance(CharStreams.fromString(input)));
+    TurkishLexer lexer = lexerInstance(CharStreams.fromString(input));
+    return needsPostProcessing() ? getAllTokens(lexer).iterator() : new TokenIterator(this, lexer);
   }
 
   public Iterator<Token> getTokenIterator(File file) throws IOException {
-    return new TokenIterator(this, lexerInstance(CharStreams.fromPath(file.toPath())));
+    TurkishLexer lexer = lexerInstance(CharStreams.fromPath(file.toPath()));
+    return needsPostProcessing() ? getAllTokens(lexer).iterator() : new TokenIterator(this, lexer);
   }
 
   public Iterator<Token> getTokenIterator(Reader reader) throws IOException {
-    return new TokenIterator(this, lexerInstance(CharStreams.fromReader(reader)));
+    TurkishLexer lexer = lexerInstance(CharStreams.fromReader(reader));
+    return needsPostProcessing() ? getAllTokens(lexer).iterator() : new TokenIterator(this, lexer);
+  }
+
+  private boolean needsPostProcessing() {
+    return splitHyphenatedWords || mergeQuotePeriodClusters;
   }
 
   private List<Token> getAllTokens(TurkishLexer lexer) {
@@ -106,7 +132,127 @@ public class TurkishTokenizer {
     while (iterator.hasNext()) {
       tokens.add(iterator.next());
     }
-    return tokens;
+    return needsPostProcessing() ? postProcessTokens(tokens) : tokens;
+  }
+
+  private List<Token> postProcessTokens(List<Token> tokens) {
+    List<Token> current = tokens;
+    if (splitHyphenatedWords) {
+      List<Token> split = new ArrayList<>(current.size());
+      for (Token token : current) {
+        if (shouldSplitHyphenated(token)) {
+          appendHyphenSplit(token, split);
+        } else {
+          split.add(token);
+        }
+      }
+      current = split;
+    }
+    if (mergeQuotePeriodClusters) {
+      List<Token> merged = new ArrayList<>(current.size());
+      for (int i = 0; i < current.size(); i++) {
+        Token cur = current.get(i);
+        if (i + 1 < current.size() && cur.getType() == Type.Punctuation) {
+          Token next = current.get(i + 1);
+          if (next.getType() == Type.Punctuation
+              && cur.getEnd() + 1 == next.getStart()
+              && isPeriodClusterPrefix(cur.getText())
+              && isClosingQuoteOrParen(next.getText())) {
+            merged.add(new Token(
+                cur.getText() + next.getText(),
+                Type.Punctuation,
+                cur.getStart(),
+                next.getEnd()));
+            i++;
+            continue;
+          }
+        }
+        merged.add(cur);
+      }
+      current = merged;
+    }
+    return current;
+  }
+
+  private static boolean shouldSplitHyphenated(Token token) {
+    Type type = token.getType();
+    if (type == Type.URL
+        || type == Type.Email
+        || type == Type.Date
+        || type == Type.HashTag
+        || type == Type.Mention
+        || type == Type.Emoji
+        || type == Type.Emoticon
+        || type == Type.Punctuation
+        || type == Type.SpaceTab
+        || type == Type.NewLine) {
+      return false;
+    }
+    String text = token.getText();
+    int idx = text.indexOf('-');
+    return idx > 0 && idx < text.length() - 1;
+  }
+
+  private void appendHyphenSplit(Token token, List<Token> out) {
+    String text = token.getText();
+    int baseStart = token.getStart();
+    int len = text.length();
+    int segStart = 0;
+    for (int i = 0; i < len; i++) {
+      if (text.charAt(i) == '-' && i > segStart && i + 1 < len && text.charAt(i + 1) != '-') {
+        String piece = text.substring(segStart, i);
+        Token.Type pieceType = classifySplitPiece(piece);
+        if (typeAccepted(pieceType)) {
+          out.add(new Token(piece, pieceType, baseStart + segStart, baseStart + i - 1));
+        }
+        if (typeAccepted(Type.Punctuation)) {
+          out.add(new Token("-", Type.Punctuation, baseStart + i, baseStart + i));
+        }
+        segStart = i + 1;
+      }
+    }
+    if (segStart < len) {
+      String tail = text.substring(segStart);
+      Token.Type tailType = classifySplitPiece(tail);
+      if (typeAccepted(tailType)) {
+        out.add(new Token(tail, tailType, baseStart + segStart, baseStart + len - 1));
+      }
+    }
+  }
+
+  private static Token.Type classifySplitPiece(String piece) {
+    boolean allDigits = true;
+    boolean hasDigit = false;
+    boolean hasLetter = false;
+    boolean hasSymbol = false;
+    for (int i = 0; i < piece.length(); i++) {
+      char c = piece.charAt(i);
+      if (Character.isDigit(c)) {
+        hasDigit = true;
+      } else {
+        allDigits = false;
+        if (Character.isLetter(c)) {
+          hasLetter = true;
+        } else {
+          hasSymbol = true;
+        }
+      }
+    }
+    if (allDigits && hasDigit) {
+      return Type.Number;
+    }
+    if (hasDigit && hasLetter) {
+      return Type.WordAlphanumerical;
+    }
+    return hasSymbol ? Type.WordWithSymbol : Type.Word;
+  }
+
+  private static boolean isPeriodClusterPrefix(String text) {
+    return ".".equals(text) || "..".equals(text) || "...".equals(text);
+  }
+
+  private static boolean isClosingQuoteOrParen(String text) {
+    return "\"".equals(text) || "\u201D".equals(text) || "\u00BB".equals(text) || ")".equals(text);
   }
 
   public static Token convert(org.antlr.v4.runtime.Token token) {
@@ -176,6 +322,8 @@ public class TurkishTokenizer {
   public static class Builder {
 
     private long acceptedTypeBits = ~0L;
+    private boolean splitHyphenatedWords = false;
+    private boolean mergeQuotePeriodClusters = false;
 
     public Builder acceptTypes(Token.Type... types) {
       for (Token.Type i : types) {
@@ -201,8 +349,18 @@ public class TurkishTokenizer {
       return this;
     }
 
+    public Builder splitHyphenatedWords() {
+      this.splitHyphenatedWords = true;
+      return this;
+    }
+
+    public Builder mergeQuotePeriodClusters() {
+      this.mergeQuotePeriodClusters = true;
+      return this;
+    }
+
     public TurkishTokenizer build() {
-      return new TurkishTokenizer(acceptedTypeBits);
+      return new TurkishTokenizer(acceptedTypeBits, splitHyphenatedWords, mergeQuotePeriodClusters);
     }
   }
 

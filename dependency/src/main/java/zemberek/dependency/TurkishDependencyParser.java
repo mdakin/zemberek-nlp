@@ -8,6 +8,7 @@ import zemberek.morphology.TurkishMorphology;
 import zemberek.morphology.analysis.SentenceAnalysis;
 import zemberek.morphology.analysis.format.ConlluFormatter;
 import zemberek.morphology.analysis.format.ConlluSentence;
+import zemberek.tokenization.TurkishTokenizer;
 
 /**
  * High-level Turkish Universal Dependencies v2 dependency parser backed by
@@ -30,14 +31,24 @@ public final class TurkishDependencyParser implements DependencyParser {
   private final TurkishMorphology morphology;
   private final BiaffineDependencyModel model;
   private final ConlluFormatter formatter;
+  private final TurkishTokenizer tokenizer;
 
   public TurkishDependencyParser(
       TurkishMorphology morphology,
       BiaffineDependencyModel model,
       ConlluFormatter formatter) {
+    this(morphology, model, formatter, null);
+  }
+
+  public TurkishDependencyParser(
+      TurkishMorphology morphology,
+      BiaffineDependencyModel model,
+      ConlluFormatter formatter,
+      TurkishTokenizer tokenizer) {
     this.morphology = Objects.requireNonNull(morphology, "morphology");
     this.model = Objects.requireNonNull(model, "model");
     this.formatter = Objects.requireNonNull(formatter, "formatter");
+    this.tokenizer = tokenizer;
   }
 
   /**
@@ -73,7 +84,20 @@ public final class TurkishDependencyParser implements DependencyParser {
 
   /** Returns a copy of this parser using a custom {@link ConlluFormatter} (e.g. different dialect/MWT mode). */
   public TurkishDependencyParser withConlluFormatter(ConlluFormatter customFormatter) {
-    return new TurkishDependencyParser(morphology, model, customFormatter);
+    return new TurkishDependencyParser(morphology, model, customFormatter, tokenizer);
+  }
+
+  /** Returns a copy of this parser using a custom {@link TurkishTokenizer} for raw-text parsing. */
+  public TurkishDependencyParser withTokenizer(TurkishTokenizer customTokenizer) {
+    return new TurkishDependencyParser(morphology, model, formatter, customTokenizer);
+  }
+
+  /**
+   * Returns a copy of this parser configured with {@link TurkishTokenizer#UD_BOUN} for improved
+   * raw-text alignment with Universal Dependencies ({@code UD_Turkish-BOUN}) tokenization.
+   */
+  public TurkishDependencyParser withUdTokenization() {
+    return withTokenizer(TurkishTokenizer.UD_BOUN);
   }
 
   public BiaffineDependencyModel getModel() {
@@ -86,7 +110,9 @@ public final class TurkishDependencyParser implements DependencyParser {
       return new DependencyTree(
           new ConlluSentence(null, sentence == null ? "" : sentence, java.util.List.of(), java.util.List.of()));
     }
-    SentenceAnalysis analysis = morphology.analyzeAndDisambiguate(sentence);
+    SentenceAnalysis analysis = tokenizer != null
+        ? morphology.analyzeAndDisambiguate(sentence, tokenizer)
+        : morphology.analyzeAndDisambiguate(sentence);
     return parse(analysis);
   }
 

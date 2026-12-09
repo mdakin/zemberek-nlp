@@ -50,6 +50,19 @@ public final class ConlluFormatter implements AnalysisFormatter {
 
   private static final Set<String> SECONDARY_COPULA_TAM_IDS = Set.of("Past", "Narr", "Cond");
 
+  // Bare temporal duration nouns with -dIr (yıldır, yıllardır, gündür, aydır, süredir, zamandır)
+  // function as duration adverbials rather than split nominal predicates in UD_Turkish-BOUN.
+  private static final Set<String> TEMPORAL_DURATION_NOUNS = Set.of(
+      "yıl", "gün", "ay", "hafta", "saat", "süre", "zaman",
+      "dakika", "saniye", "sene", "asır", "yüzyıl");
+
+  // Lexicalized bare -ki temporal adjectives kept unsplit in UD_Turkish-BOUN.
+  private static final Set<String> LEXICALIZED_KI_ROOTS = Set.of("önce", "sonra", "evvel");
+
+  private static final Set<String> OVERT_CASE_OR_POSS_IDS = Set.of(
+      "Acc", "Dat", "Loc", "Abl", "Gen", "Ins", "Equ",
+      "P1sg", "P2sg", "P3sg", "P1pl", "P2pl", "P3pl");
+
   private record MwtSplit(
       String form1,
       UdFeatureMapper.ProjectedToken part1,
@@ -83,6 +96,10 @@ public final class ConlluFormatter implements AnalysisFormatter {
 
   public static Builder builder() {
     return new Builder();
+  }
+
+  public Dialect getDialect() {
+    return dialect;
   }
 
   public static final class Builder {
@@ -155,7 +172,7 @@ public final class ConlluFormatter implements AnalysisFormatter {
   public ConlluSentence projectSentence(String sentId, SentenceAnalysis sentenceAnalysis) {
     String rawSentence = sentenceAnalysis.getSentence() != null ? sentenceAnalysis.getSentence() : "";
     List<SentenceWordAnalysis> words = sentenceAnalysis.getWordAnalyses();
-    boolean[] spaceAfterNo = computeSpaceAfterNo(rawSentence, words);
+    TokenSpans spans = locateTokenSpans(rawSentence, words);
 
     List<ConlluToken> tokens = new ArrayList<>(words.size() + 2);
     List<ConlluMwtSpan> mwtSpans = new ArrayList<>();
@@ -163,9 +180,9 @@ public final class ConlluFormatter implements AnalysisFormatter {
     int syntacticId = 1;
     for (int i = 0; i < words.size(); i++) {
       SentenceWordAnalysis swa = words.get(i);
-      String form = swa.getWordAnalysis().getInput();
+      String form = spans.rawForm(rawSentence, i, swa.getWordAnalysis().getInput());
       SingleAnalysis best = swa.getBestAnalysis();
-      boolean noSpace = spaceAfterNo[i];
+      boolean noSpace = spans.spaceAfterNo[i];
 
       MwtSplit split = (mwtMode == MwtMode.NONE || best.isUnknown())
           ? null
@@ -251,7 +268,8 @@ public final class ConlluFormatter implements AnalysisFormatter {
           && lastMds.get(1).morpheme.pos == PrimaryPos.Verb
           && lastMds.stream().noneMatch(md ->
               md.morpheme == TurkishMorphotactics.while_
-                  || md.morpheme == TurkishMorphotactics.asIf)) {
+                  || md.morpheme == TurkishMorphotactics.asIf)
+          && !isTemporalDurationCopula(analysis, lastMds)) {
         String copSurf = lastGrp.surfaceForm();
         if (canSliceTail(form, copSurf)) {
           int cut = form.length() - copSurf.length();
@@ -310,6 +328,39 @@ public final class ConlluFormatter implements AnalysisFormatter {
     return null;
   }
 
+  private static boolean isTemporalDurationCopula(
+      SingleAnalysis analysis, List<MorphemeData> copulaGroupMds) {
+    if (analysis.groupCount() != 2) {
+      return false;
+    }
+    var item = analysis.getDictionaryItem();
+    if (item.primaryPos != PrimaryPos.Noun || !TEMPORAL_DURATION_NOUNS.contains(item.root)) {
+      return false;
+    }
+    if (!hasNoOvertCaseOrPossessive(analysis.getGroup(0).getMorphemes())) {
+      return false;
+    }
+    boolean hasCop = false;
+    for (int i = 2; i < copulaGroupMds.size(); i++) {
+      String id = UdFeatureMapper.canonical(copulaGroupMds.get(i).morpheme).id;
+      if ("Cop".equals(id)) {
+        hasCop = true;
+      } else if (!"Pres".equals(id) && !"A3sg".equals(id)) {
+        return false;
+      }
+    }
+    return hasCop;
+  }
+
+  private static boolean hasNoOvertCaseOrPossessive(List<MorphemeData> mds) {
+    for (MorphemeData md : mds) {
+      if (OVERT_CASE_OR_POSS_IDS.contains(UdFeatureMapper.canonical(md.morpheme).id)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private MwtSplit trySplitBoundKi(String form, SingleAnalysis analysis, int gc) {
     int relGroupIdx = -1;
     for (int g = 1; g < gc; g++) {
@@ -321,6 +372,15 @@ public final class ConlluFormatter implements AnalysisFormatter {
       }
     }
     if (relGroupIdx < 0) {
+      return null;
+    }
+
+    boolean isInflectedPronominal = relGroupIdx < gc - 1
+        || analysis.getGroup(relGroupIdx).getPos() == PrimaryPos.Pronoun;
+    if (!isInflectedPronominal
+        && gc == 2
+        && LEXICALIZED_KI_ROOTS.contains(analysis.getDictionaryItem().root)
+        && hasNoOvertCaseOrPossessive(analysis.getGroup(0).getMorphemes())) {
       return null;
     }
 
@@ -336,8 +396,6 @@ public final class ConlluFormatter implements AnalysisFormatter {
       return null;
     }
 
-    boolean isInflectedPronominal = relGroupIdx < gc - 1
-        || analysis.getGroup(relGroupIdx).getPos() == PrimaryPos.Pronoun;
     int cut = form.length() - kiSurf.length();
     String form1 = sliceHostForm(form, cut);
     String form2 = form.substring(cut);
@@ -417,22 +475,43 @@ public final class ConlluFormatter implements AnalysisFormatter {
     return val.replace("|", "^DB").replace("\t", " ").replace("\n", " ").replace("\r", " ");
   }
 
-  private static boolean[] computeSpaceAfterNo(String sentence, List<SentenceWordAnalysis> words) {
-    int n = words.size();
-    boolean[] noSpace = new boolean[n];
-    if (sentence == null || sentence.isEmpty() || n == 0) {
-      return noSpace;
+  private record TokenSpans(int[] starts, int[] ends, boolean[] spaceAfterNo) {
+    String rawForm(String sentence, int idx, String fallback) {
+      int s = starts[idx];
+      int e = ends[idx];
+      if (s >= 0 && e > s && e <= sentence.length()) {
+        String sub = sentence.substring(s, e);
+        return sub.equals(fallback) ? fallback : sub;
+      }
+      return fallback;
     }
+  }
+
+  private static TokenSpans locateTokenSpans(String sentence, List<SentenceWordAnalysis> words) {
+    int n = words.size();
     int[] starts = new int[n];
     int[] ends = new int[n];
+    boolean[] noSpace = new boolean[n];
+    java.util.Arrays.fill(starts, -1);
+    java.util.Arrays.fill(ends, -1);
+    if (sentence == null || sentence.isEmpty() || n == 0) {
+      return new TokenSpans(starts, ends, noSpace);
+    }
+    int len = sentence.length();
     int cursor = 0;
     for (int i = 0; i < n; i++) {
-      String w = words.get(i).getWordAnalysis().getInput();
-      int idx = findTokenInSentence(sentence, w, cursor);
-      starts[i] = idx;
-      ends[i] = idx >= 0 ? idx + w.length() : -1;
-      if (idx >= 0) {
-        cursor = ends[i];
+      String token = words.get(i).getWordAnalysis().getInput();
+      if (token == null || token.isEmpty()) {
+        continue;
+      }
+      for (int p = cursor; p < len; p++) {
+        int end = matchTokenAt(sentence, p, token);
+        if (end >= 0) {
+          starts[i] = p;
+          ends[i] = end;
+          cursor = end;
+          break;
+        }
       }
     }
     for (int i = 0; i + 1 < n; i++) {
@@ -440,19 +519,60 @@ public final class ConlluFormatter implements AnalysisFormatter {
         noSpace[i] = true;
       }
     }
-    return noSpace;
+    return new TokenSpans(starts, ends, noSpace);
   }
 
-  private static int findTokenInSentence(String sentence, String token, int cursor) {
-    if (token == null || token.isEmpty()) {
-      return -1;
+  /**
+   * Matches a normalized token (as produced after {@code TextUtil.normalizeQuotesHyphens}) against
+   * the original {@code sentence} starting at {@code pos}, returning the exclusive end index or
+   * {@code -1} on mismatch.
+   */
+  private static int matchTokenAt(String sentence, int pos, String token) {
+    int sLen = sentence.length();
+    int tLen = token.length();
+    int si = pos;
+    for (int ti = 0; ti < tLen; ti++) {
+      if (si >= sLen) {
+        return -1;
+      }
+      char tc = token.charAt(ti);
+      char sc = sentence.charAt(si);
+      if (sc == tc) {
+        si++;
+      } else if (tc == '"') {
+        if (sc == '\'' && si + 1 < sLen && sentence.charAt(si + 1) == '\'') {
+          si += 2;
+        } else if (isNormalizedDoubleQuote(sc)) {
+          si++;
+        } else {
+          return -1;
+        }
+      } else if (tc == '\'' && isNormalizedSingleQuote(sc)) {
+        si++;
+      } else if (tc == '-' && isNormalizedHyphen(sc)) {
+        si++;
+      } else {
+        return -1;
+      }
     }
-    int idx = sentence.indexOf(token, cursor);
-    if (idx >= 0) {
-      return idx;
-    }
-    return token.indexOf('\'') >= 0
-        ? sentence.indexOf(token.replace('\'', '’'), cursor)
-        : -1;
+    return si;
+  }
+
+  private static boolean isNormalizedDoubleQuote(char c) {
+    return switch (c) {
+      case '\u201C', '\u201D', '\u00BB', '\u00AB', '\u2033', '\u0093', '\u0094' -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean isNormalizedSingleQuote(char c) {
+    return switch (c) {
+      case '\u0091', '\u0092', '\u2032', '\u00B4', '`', '\u2019', '\u2018' -> true;
+      default -> false;
+    };
+  }
+
+  private static boolean isNormalizedHyphen(char c) {
+    return c == '\u0096' || c == '\u0097' || c == '\u2013';
   }
 }
