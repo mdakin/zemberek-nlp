@@ -103,7 +103,7 @@ class RunConfig:
     mode: str = "full"
     thinking_level: Optional[str] = "MEDIUM"
     thinking_budget: Optional[int] = None
-    group_size: int = 5
+    group_size: int = 10
     batch_size: int = 250
     max_active_batches: int = 2
     poll_interval: int = 15
@@ -111,6 +111,7 @@ class RunConfig:
     static_ref_count: int = 24
     dynamic_fewshots: int = 0
     limit: int = 0
+    min_conf: float = 0.0
     dry_run: bool = False
     sync: bool = False
     rubric_path: Optional[Path] = None
@@ -309,9 +310,7 @@ def select_static_reference_trees(
     return [eligible[i] for i in chosen_idx]
 
 
-def format_tree_lines(
-    sent: Dict[str, Any], include_hints: bool = False, header: Optional[str] = None
-) -> str:
+def format_tree_lines(sent: Dict[str, Any], header: str = "Gold Tree (0 = <ROOT>):") -> str:
     tokens = sent["tokens"]
     form_by_id = {int(t["id"]): t["form"] for t in tokens}
     lines: List[str] = []
@@ -319,19 +318,14 @@ def format_tree_lines(
     if mwts:
         mwt_desc = ", ".join(f"{s['start_id']}-{s['end_id']}={s['form']}" for s in mwts)
         lines.append(f"MWT splits: {mwt_desc}")
-    lines.append(header or ("Proposed Tree (0 = <ROOT>):" if include_hints else "Gold Tree (0 = <ROOT>):"))
+    lines.append(header)
     for t in tokens:
         tid = int(t["id"])
         head = int(t["head"])
         head_form = "<ROOT>" if head == 0 else form_by_id.get(head, "?")
         morph = f"[{t['lemma']} | {t['upos']} | {t.get('feats', '_')}]"
         edge = f"--{t['deprel']}--> #{head} {head_form}"
-        hint = ""
-        if include_hints and t.get("uncertain") and t.get("alt_head") is not None and t.get("alt_deprel"):
-            ah = int(t["alt_head"])
-            ah_form = "<ROOT>" if ah == 0 else form_by_id.get(ah, "?")
-            hint = f"   [CHECK: alt #{ah} {ah_form} / {t['alt_deprel']}]"
-        lines.append(f"  #{tid} {t['form']} {morph}  {edge}{hint}")
+        lines.append(f"  #{tid} {t['form']} {morph}  {edge}")
     return "\n".join(lines)
 
 
@@ -343,7 +337,7 @@ def build_system_instruction(
     parts = [rubric_text.strip()]
     if static_refs:
         ref_blocks = [
-            f"[REF{i}] Text: \"{s['text']}\"\n{format_tree_lines(s, include_hints=False)}"
+            f"[REF{i}] Text: \"{s['text']}\"\n{format_tree_lines(s)}"
             for i, s in enumerate(static_refs)
         ]
         parts.append(
@@ -409,7 +403,7 @@ def format_grouped_user_prompt(
     blocks: List[str] = []
     if dynamic_refs:
         dyn = "\n\n".join(
-            f"[EX{i}] Text: \"{s['text']}\"\n{format_tree_lines(s, include_hints=False)}"
+            f"[EX{i}] Text: \"{s['text']}\"\n{format_tree_lines(s)}"
             for i, s in enumerate(dynamic_refs)
         )
         blocks.append("ADDITIONAL MATCHED EXAMPLES:\n" + dyn)
@@ -427,7 +421,7 @@ def format_grouped_user_prompt(
             form_of = lambda h: "<ROOT>" if h == 0 else tok_by_id.get(h, {}).get("form", "?")
             ctx_lines = [
                 f"[S{i}] Text: \"{rec['text']}\"",
-                format_tree_lines(rec, include_hints=False, header="Agreed Context Tree (0 = <ROOT>):"),
+                format_tree_lines(rec, header="Agreed Context Tree (0 = <ROOT>):"),
                 f"  Disputed token #{tid} '{dtok['form']}' [{dtok['lemma']} | {dtok['upos']} | {dtok.get('feats', '_')}]:",
                 f"    [A] head=#{oa['head']} '{form_of(oa['head'])}', deprel='{oa['deprel']}'",
                 f"    [B] head=#{ob['head']} '{form_of(ob['head'])}', deprel='{ob['deprel']}'",
@@ -435,7 +429,7 @@ def format_grouped_user_prompt(
             blocks.append("\n".join(ctx_lines))
         else:
             blocks.append(
-                f"[S{i}] Text: \"{rec['text']}\"\n{format_tree_lines(rec, include_hints=True)}"
+                f"[S{i}] Text: \"{rec['text']}\"\n{format_tree_lines(rec, header='Proposed Tree (0 = <ROOT>):')}"
             )
     return "\n\n".join(blocks)
 
@@ -940,6 +934,8 @@ def process_candidates_file(
 
     with open(cand_path, "r", encoding="utf-8") as f:
         records = [json.loads(line) for line in f if line.strip()]
+    if cfg.min_conf > 0.0:
+        records = [r for r in records if float(r.get("mean_joint_conf", 1.0)) >= cfg.min_conf]
     if cfg.mode == "tiebreak":
         records = [r for r in records if resolve_tiebreak_item(r) is not None]
     if cfg.limit > 0:
@@ -1148,11 +1144,12 @@ def main() -> None:
     p.add_argument("--thinking-level", type=str.upper, choices=["LOW", "MEDIUM", "HIGH", "XHIGH"], default=None,
                    help="Gemini thinkingLevel (default: LOW for tiebreak, MEDIUM for full).")
     p.add_argument("--thinking-budget", type=int, default=None, help="Numeric thinkingBudget (alternative to --thinking-level).")
-    p.add_argument("--group-size", type=int, default=None, help="Items per request (default: 20 for tiebreak, 5 for full).")
+    p.add_argument("--group-size", type=int, default=None, help="Items per request (default: 20 for tiebreak, 10 for full).")
     p.add_argument("--batch-size", type=int, default=250, help="Items per Batch API job (default: 250).")
     p.add_argument("--max-active-batches", type=int, default=2, help="Max concurrent Batch API jobs (default: 2).")
     p.add_argument("--poll-interval", type=int, default=15, help="Seconds between batch status polls.")
     p.add_argument("--max-edits", type=int, default=2, help="Strict edit cap for PATCH verdicts (default: 2).")
+    p.add_argument("--min-conf", type=float, default=0.0, help="Minimum mean_joint_conf filter on loaded candidates (default: 0.0).")
     p.add_argument("--limit", type=int, default=0, help="Max candidate items per file (0 = all).")
     p.add_argument("--sync", action="store_true", help="Use synchronous :generateContent instead of Batch API.")
     p.add_argument("--dry-run", action="store_true", help="Preview sample prompt and token/request estimates without API calls.")
@@ -1167,7 +1164,7 @@ def main() -> None:
 
     default_level = "LOW" if args.mode == "tiebreak" else "MEDIUM"
     thinking_level = args.thinking_level or (default_level if args.thinking_budget is None else None)
-    group_size = args.group_size if args.group_size is not None else (20 if args.mode == "tiebreak" else 5)
+    group_size = args.group_size if args.group_size is not None else (20 if args.mode == "tiebreak" else 10)
     if group_size < 1 or args.batch_size < 1 or args.max_active_batches < 1:
         p.error("--group-size, --batch-size, and --max-active-batches must be >= 1.")
     if args.max_edits < 0 or args.static_ref_count < 0 or args.dynamic_fewshots < 0:
@@ -1192,6 +1189,7 @@ def main() -> None:
         static_ref_count=args.static_ref_count,
         dynamic_fewshots=args.dynamic_fewshots,
         limit=args.limit,
+        min_conf=args.min_conf,
         dry_run=args.dry_run,
         sync=args.sync,
         rubric_path=Path(args.rubric).expanduser(),
