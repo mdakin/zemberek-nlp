@@ -1,0 +1,110 @@
+## Experimental Phase-1 Multi-Word Expression (MWE) starter dictionary for Turkish.
+## Opt-in only: NOT loaded by default (enable via TurkishMorphology.Builder.enableMultiWordExpressions()).
+##
+## Entry format:
+##   <multi-word lemma> [P:<PrimaryPos>[, <SecondaryPos>]; A:<RootAttributes>; HeadRoot:<stem>; Pr:<pron1>[,<pron2>]; Mwe:<Type>]
+##
+## Metadata keys:
+##   P        : PrimaryPos (and optional SecondaryPos). Defaults to Noun (or Noun, Prop if capitalized).
+##   A        : Comma-separated RootAttributes applied to the head (last) token
+##              (e.g. NoVoicing, Voicing, CompoundP3sg, InverseHarmony, ImplicitPlural, LastVowelDrop, Doubling, LocaleEn).
+##   HeadRoot : Unpossessed base root of the head token when A:CompoundP3sg is present
+##              (e.g. "son" for "hafta sonu", "kurum" for "Türk Dil Kurumu").
+##   Pr       : Optional explicit pronunciation(s) for the head (last) word to guide suffix harmony/voicing
+##              (e.g. "stoks" for "Navier Stokes", "karlo" for "Monte Carlo").
+##   Mwe      : Semantic MWE category: Redup | Compound | Fixed | Proper
+
+## --- Fixed Reduplications (ikilemeler) ---
+abur cubur [P:Noun; Mwe:Redup]
+ıvır zıvır [P:Noun; Mwe:Redup]
+pılı pırtı [P:Noun; Mwe:Redup]
+çer çöp [P:Noun; Mwe:Redup]
+tefek tüfek [P:Noun; Mwe:Redup]
+börtü böcek [P:Noun; Mwe:Redup]
+çoluk çocuk [P:Noun; Mwe:Redup]
+apar topar [P:Adv; Mwe:Redup]
+paldır küldür [P:Adv; Mwe:Redup]
+tıkır tıkır [P:Adv; Mwe:Redup]
+harıl harıl [P:Adv; Mwe:Redup]
+fıkır fıkır [P:Adv; Mwe:Redup]
+abuk sabuk [P:Adj; A:NoVoicing; Mwe:Redup]
+allak bullak [P:Adj; Mwe:Redup]
+eğri büğrü [P:Adj; Mwe:Redup]
+eski püskü [P:Adj; Mwe:Redup]
+kırık dökük [P:Adj; Mwe:Redup]
+deli dolu [P:Adj; Mwe:Redup]
+sıkı fıkı [P:Adj; Mwe:Redup]
+süslü püslü [P:Adj; Mwe:Redup]
+yalan yanlış [P:Adj; Mwe:Redup]
+yarım yamalak [P:Adj; Mwe:Redup]
+uyur gezer [P:Adj; Mwe:Redup]
+uyur gezer [P:Noun; Mwe:Redup]
+
+## --- Spaced Verb-Derived & Nominal Compounds ---
+gel git [P:Noun; Mwe:Compound]
+vur kaç [P:Noun; Mwe:Compound]
+kap kaç [P:Noun; Mwe:Compound]
+çek yat [P:Noun; Mwe:Compound]
+al ver [P:Noun; Mwe:Compound]
+yap boz [P:Noun; Mwe:Compound]
+ört bas [P:Noun; Mwe:Compound]
+yaz boz [P:Noun; Mwe:Compound]
+alt yapı [P:Noun; Mwe:Compound]
+üst yapı [P:Noun; Mwe:Compound]
+ön yargı [P:Noun; Mwe:Compound]
+sağ duyu [P:Noun; Mwe:Compound]
+hafta sonu [P:Noun; A:CompoundP3sg; HeadRoot:son; Mwe:Compound]
+hafta içi [P:Noun; A:CompoundP3sg; HeadRoot:iç; Mwe:Compound]
+doğum günü [P:Noun; A:CompoundP3sg; HeadRoot:gün; Mwe:Compound]
+iş günü [P:Noun; A:CompoundP3sg; HeadRoot:gün; Mwe:Compound]
+iş birliği [P:Noun; A:CompoundP3sg; HeadRoot:birlik; Mwe:Compound]
+el birliği [P:Noun; A:CompoundP3sg; HeadRoot:birlik; Mwe:Compound]
+ana dili [P:Noun; A:CompoundP3sg; HeadRoot:dil; Mwe:Compound]
+ana okulu [P:Noun; A:CompoundP3sg; HeadRoot:okul; Mwe:Compound]
+el işi [P:Noun; A:CompoundP3sg; HeadRoot:iş; Mwe:Compound]
+göz altı [P:Noun; A:CompoundP3sg; HeadRoot:alt; Mwe:Compound]
+yer altı [P:Noun; A:CompoundP3sg; HeadRoot:alt; Mwe:Compound]
+yer yüzü [P:Noun; A:CompoundP3sg; HeadRoot:yüz; Mwe:Compound]
+kamu oyu [P:Noun; A:CompoundP3sg; HeadRoot:oy; Mwe:Compound]
+gece yarısı [P:Noun; A:CompoundP3sg; HeadRoot:yarı; Mwe:Compound]
+söz konusu [P:Adj; Mwe:Compound]
+söz konusu [P:Noun; A:CompoundP3sg; HeadRoot:konu; Mwe:Compound]
+
+## --- Fixed Function Words, Postpositions & Conjunctions ---
+yanı sıra [P:Postp, PCGen; Mwe:Fixed]
+bunun yanı sıra [P:Adv; Mwe:Fixed]
+ne var ki [P:Conj; Mwe:Fixed]
+her ne kadar [P:Conj; Mwe:Fixed]
+öte yandan [P:Adv; Mwe:Fixed]
+diğer yandan [P:Adv; Mwe:Fixed]
+söz gelimi [P:Adv; Mwe:Fixed]
+en azından [P:Adv; Mwe:Fixed]
+en fazla [P:Adv; Mwe:Fixed]
+ilk olarak [P:Adv; Mwe:Fixed]
+genel olarak [P:Adv; Mwe:Fixed]
+pek çok [P:Det; Mwe:Fixed]
+pek çok [P:Adv; Mwe:Fixed]
+bir çok [P:Det; Mwe:Fixed]
+hiç bir [P:Det; Mwe:Fixed]
+her hangi [P:Det; Mwe:Fixed]
+
+## --- Multi-Word Proper Nouns & Technical Eponyms (Starter Gazetteer) ---
+Runge Kutta [P:Noun, Prop; Mwe:Proper]
+Navier Stokes [P:Noun, Prop; A:LocaleEn; Pr:stoks; Mwe:Proper]
+Gauss Seidel [P:Noun, Prop; A:LocaleEn; Pr:zaydel,saydel; Mwe:Proper]
+Monte Carlo [P:Noun, Prop; Pr:karlo; Mwe:Proper]
+Euler Lagrange [P:Noun, Prop; Pr:lagranj; Mwe:Proper]
+Kuhn Tucker [P:Noun, Prop; Pr:takır; Mwe:Proper]
+Black Scholes [P:Noun, Prop; Pr:şols; Mwe:Proper]
+New York [P:Noun, Prop; Pr:york; Mwe:Proper]
+Los Angeles [P:Noun, Prop; Pr:encılıs,anceles; Mwe:Proper]
+San Francisco [P:Noun, Prop; A:LocaleEn; Pr:fransisko; Mwe:Proper]
+Hong Kong [P:Noun, Prop; Pr:kong; Mwe:Proper]
+Sri Lanka [P:Noun, Prop; A:LocaleEn; Mwe:Proper]
+Suudi Arabistan [P:Noun, Prop; Mwe:Proper]
+Birleşik Krallık [P:Noun, Prop; Mwe:Proper]
+Birleşmiş Milletler [P:Noun, Prop; A:ImplicitPlural; Mwe:Proper]
+Türk Dil Kurumu [P:Noun, Prop; A:CompoundP3sg; HeadRoot:kurum; Mwe:Proper]
+Boğaziçi Üniversitesi [P:Noun, Prop; A:CompoundP3sg; HeadRoot:üniversite; Mwe:Proper]
+Avrupa Birliği [P:Noun, Prop; A:CompoundP3sg; HeadRoot:birlik; Mwe:Proper]
+Türkiye Büyük Millet Meclisi [P:Noun, Prop; A:CompoundP3sg; HeadRoot:meclis; Mwe:Proper]
