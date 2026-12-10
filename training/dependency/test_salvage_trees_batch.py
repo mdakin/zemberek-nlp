@@ -204,6 +204,9 @@ class TestTiebreakPromptParsingAndCalibration(unittest.TestCase):
         self.assertIn("Disputed token #6 'kabul'", prompt)
         self.assertIn("[B] head=#7 'etti', deprel='compound:lvc'", prompt)
 
+        full_prompt = stb.format_grouped_user_prompt([rec], mode="full")
+        self.assertNotIn("[CHECK:", full_prompt)
+
         parsed = stb.parse_grouped_response('```json\n{"S0": "B"}\n```', 1, mode="tiebreak")
         self.assertEqual(parsed, {0: "B"})
 
