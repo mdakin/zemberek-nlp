@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.IntStream;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -194,5 +195,57 @@ public class LmVocabularyTest {
     Assert.assertFalse(vocabulary.containsPrefix());
   }
 
+  @Test
+  public void duplicatesAndSpecialTokensTest() {
+    LmVocabulary v = new LmVocabulary("elma", "armut", "elma", "<S>", "</S>", "armut", "<UNK>");
+    Assert.assertEquals(5, v.size());
+    Assert.assertEquals(0, v.indexOf("elma"));
+    Assert.assertEquals(2, v.getSentenceStartIndex());
+    Assert.assertEquals(3, v.getSentenceEndIndex());
+    Assert.assertEquals(4, v.getUnknownWordIndex());
+    LmVocabulary d = new LmVocabulary("a", "b", "a");
+    Assert.assertEquals(5, d.size());
+    Assert.assertTrue(d.containsAll("a", "b", "<unk>", "<s>", "</s>"));
+  }
+
+  @Test
+  public void nullAbsentAndTurkishLookupTest() {
+    LmVocabulary v = new LmVocabulary("İstanbul'da", "istanbul");
+    int unk = v.getUnknownWordIndex();
+    Assert.assertFalse(v.contains((String) null) || v.contains("yok") || v.containsAll("istanbul", null));
+    Assert.assertEquals(unk, v.indexOf(null));
+    Assert.assertArrayEquals(new int[]{1, unk, unk}, v.toIndexes("istanbul", null, "yok"));
+    Assert.assertArrayEquals(new int[]{1, unk, unk}, v.toIndexes(new String[]{"istanbul", null}, null));
+    Assert.assertEquals(0, v.indexOfTurkishWord("istanbul'da"));
+    Assert.assertEquals(0, v.indexOfTurkishWord("İSTANBUL’DA"));
+    Assert.assertEquals(1, v.indexOfTurkishWord("İSTANBUL"));
+    Assert.assertEquals(unk, v.indexOfTurkishWord("ankara'da"));
+  }
+
+  @Test
+  public void sortedIdsAndBinaryRoundTripTest() throws IOException {
+    LmVocabulary orig = new LmVocabulary("karpuz", "çilek", "<s>", "</s>", "<unk>", "armut");
+    List<String> sorted = Lists.newArrayList();
+    orig.alphabeticallySortedWordsIds().forEach(id -> sorted.add(orig.getWord(id)));
+    Assert.assertEquals(Lists.newArrayList(orig.wordsSorted()), sorted);
+    File tmp = File.createTempFile("voc_roundtrip", ".bin");
+    tmp.deleteOnExit();
+    orig.saveBinary(tmp);
+    LmVocabulary loaded = LmVocabulary.loadFromBinary(tmp);
+    Assert.assertEquals(orig.size(), loaded.size());
+    IntStream.range(0, orig.size()).forEach(i -> Assert.assertEquals(i, loaded.indexOf(orig.getWord(i))));
+    Assert.assertEquals(orig.getUnknownWordIndex(), loaded.indexOf("yok"));
+  }
+
+  @Test
+  public void sizingBoundaryTest() {
+    // Straddles HashBase 1024-slot 0.55 load-factor threshold (563 entries = 560 words + 3 specials).
+    for (int n : new int[]{560, 561}) {
+      LmVocabulary v = new LmVocabulary(IntStream.range(0, n).mapToObj(i -> "w" + i).toList());
+      Assert.assertEquals(n + 3, v.size());
+      IntStream.range(0, n).forEach(i -> Assert.assertEquals(i, v.indexOf("w" + i)));
+      Assert.assertEquals(v.getUnknownWordIndex(), v.indexOf("absent"));
+    }
+  }
 
 }

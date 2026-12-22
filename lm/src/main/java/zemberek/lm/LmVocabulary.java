@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import zemberek.core.collections.UIntValueMap;
 import zemberek.core.io.SimpleTextReader;
 import zemberek.core.logging.Log;
 import zemberek.core.turkish.Turkish;
@@ -35,7 +36,7 @@ public class LmVocabulary {
   private String sentenceStart;
   private String sentenceEnd;
   private List<String> vocabulary;
-  private Map<String, Integer> vocabularyIndexMap = new HashMap<>();
+  private UIntValueMap<String> vocabularyIndexMap;
 
   private int unknownWordIndex = -1;
   private int sentenceStartIndex = -1;
@@ -47,7 +48,6 @@ public class LmVocabulary {
    * @param vocabulary word array.
    */
   public LmVocabulary(String... vocabulary) {
-    Lists.newArrayList(vocabulary);
     generateMap(Lists.newArrayList(vocabulary));
   }
 
@@ -194,10 +194,13 @@ public class LmVocabulary {
 
   private void generateMap(List<String> inputVocabulary) {
     // construct vocabulary index lookup.
+    int expectedSize = inputVocabulary.size() + 3;
+    // HashBase expands at load factor 0.55; size upfront so construction never resizes.
+    vocabularyIndexMap = new UIntValueMap<>((int) (expectedSize / 0.55) + 1);
     int indexCounter = 0;
-    List<String> cleanVocab = new ArrayList<>();
+    List<String> cleanVocab = new ArrayList<>(expectedSize);
     for (String word : inputVocabulary) {
-      if (vocabularyIndexMap.containsKey(word)) {
+      if (vocabularyIndexMap.contains(word)) {
         Log.warn("Language model vocabulary has duplicate item: " + word);
         continue;
       }
@@ -309,8 +312,11 @@ public class LmVocabulary {
   }
 
   public int indexOf(String word) {
-    Integer k = vocabularyIndexMap.get(word);
-    return k == null ? unknownWordIndex : k;
+    if (word == null) {
+      return unknownWordIndex;
+    }
+    int k = vocabularyIndexMap.get(word);
+    return k < 0 ? unknownWordIndex : k;
   }
 
   /**
@@ -321,8 +327,8 @@ public class LmVocabulary {
   public int indexOfTurkishWord(String word) {
     String normalized = TurkishAlphabet.INSTANCE.normalizeApostrophe(word);
     if (normalized.indexOf('\'') > 0) {
-      Integer capIdx = vocabularyIndexMap.get(Turkish.capitalize(normalized));
-      if (capIdx != null) {
+      int capIdx = vocabularyIndexMap.get(Turkish.capitalize(normalized));
+      if (capIdx >= 0) {
         return capIdx;
       }
     }
@@ -366,7 +372,11 @@ public class LmVocabulary {
    * locale.
    */
   public Iterable<Integer> alphabeticallySortedWordsIds() {
-    return new TreeMap<>(vocabularyIndexMap).values();
+    TreeMap<String, Integer> treeMap = new TreeMap<>();
+    for (int i = 0; i < vocabulary.size(); i++) {
+      treeMap.put(vocabulary.get(i), i);
+    }
+    return treeMap.values();
   }
 
   public Iterable<String> words() {
@@ -446,7 +456,7 @@ public class LmVocabulary {
    * @return if vocabulary contains the word. For special tokens, it always return true.
    */
   public boolean contains(String word) {
-    return vocabularyIndexMap.containsKey(word);
+    return word != null && vocabularyIndexMap.contains(word);
   }
 
   /**
@@ -484,14 +494,8 @@ public class LmVocabulary {
    */
   public int[] toIndexes(String... words) {
     int[] indexes = new int[words.length];
-    int i = 0;
-    for (String word : words) {
-      if (!vocabularyIndexMap.containsKey(word)) {
-        indexes[i] = unknownWordIndex;
-      } else {
-        indexes[i] = vocabularyIndexMap.get(word);
-      }
-      i++;
+    for (int i = 0; i < words.length; i++) {
+      indexes[i] = indexOf(words[i]);
     }
     return indexes;
   }
@@ -505,11 +509,7 @@ public class LmVocabulary {
     int[] indexes = new int[history.length + 1];
     for (int j = 0; j <= history.length; j++) {
       String s = j < history.length ? history[j] : word;
-      if (!vocabularyIndexMap.containsKey(s)) {
-        indexes[j] = unknownWordIndex;
-      } else {
-        indexes[j] = vocabularyIndexMap.get(s);
-      }
+      indexes[j] = indexOf(s);
     }
     return indexes;
   }
