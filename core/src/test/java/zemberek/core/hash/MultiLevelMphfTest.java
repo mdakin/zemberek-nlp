@@ -65,4 +65,33 @@ public class MultiLevelMphfTest {
     }
   }
 
+  @Test
+  public void stringRangeHashAndGetParity() {
+    Set<String> keys = TestUtil.uniqueStrings(2000, 5);
+    MultiLevelMphf mphf = MultiLevelMphf.generate(new StringHashKeyProvider(keys));
+    Assert.assertTrue(mphf.getLevelCount() > 1);
+    String prefix = "öçşığü-😀-", suffix = "-日本語";
+    int[] seeds = {-1, 0, 7, 42, Integer.MAX_VALUE};
+    for (String key : keys) {
+      String wrapped = prefix + key + suffix;
+      int start = prefix.length(), len = key.length();
+      for (int seed : seeds) {
+        Assert.assertEquals(MultiLevelMphf.hash(key, seed),
+            MultiLevelMphf.hash(wrapped, start, len, seed));
+      }
+      int h = MultiLevelMphf.hash(wrapped, start, len, -1);
+      Assert.assertEquals(mphf.get(key), mphf.get(wrapped, start, len, h));
+    }
+    String unicode = "İıöç😀日a";
+    for (int s = 0; s <= unicode.length(); s++) {
+      for (int l = 0; s + l <= unicode.length(); l++) {
+        Assert.assertEquals(MultiLevelMphf.hash(unicode.substring(s, s + l), -1),
+            MultiLevelMphf.hash(unicode, s, l, -1));
+      }
+    }
+    for (int[] bad : new int[][]{{-1, 1}, {1, -1}, {2, 2}, {4, 0}, {Integer.MAX_VALUE, 1}}) {
+      Assert.assertThrows(IndexOutOfBoundsException.class,
+          () -> MultiLevelMphf.hash("abc", bad[0], bad[1], -1));
+    }
+  }
 }

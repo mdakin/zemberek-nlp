@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import zemberek.core.collections.LongBitVector;
 import zemberek.core.logging.Log;
 
@@ -98,6 +99,16 @@ public class MultiLevelMphf implements Mphf {
   public static int hash(String data, int seed) {
     int d = seed > 0 ? seed : INITIAL_HASH_SEED;
     for (int i = 0; i < data.length(); i++) {
+      d = (d ^ data.charAt(i)) * HASH_MULTIPLIER;
+    }
+    return d & 0x7fffffff;
+  }
+
+  /** Hashes the {@code [start, start + length)} slice of {@code data} without allocating. */
+  public static int hash(String data, int start, int length, int seed) {
+    Objects.checkFromIndexSize(start, length, data.length());
+    int d = seed > 0 ? seed : INITIAL_HASH_SEED;
+    for (int i = start, end = start + length; i < end; i++) {
       d = (d ^ data.charAt(i)) * HASH_MULTIPLIER;
     }
     return d & 0x7fffffff;
@@ -350,6 +361,25 @@ public class MultiLevelMphf implements Mphf {
           return hash(key, seed) % hashLevelData[0].keyAmount;
         } else {
           return hashLevelData[i - 1].failedIndexes[hash(key, seed) % hashLevelData[i].keyAmount];
+        }
+      }
+    }
+    throw new IllegalStateException("Cannot be here.");
+  }
+
+  /**
+   * Looks up the MPHF index for slice {@code [start, start + length)} of {@code key} using a
+   * precomputed {@code initialHash} from {@link #hash(String, int, int, int)}.
+   */
+  public int get(String key, int start, int length, int initialHash) {
+    for (int i = 0; i < hashLevelData.length; i++) {
+      final int seed = hashLevelData[i].getSeed(initialHash);
+      if (seed != 0) {
+        if (i == 0) {
+          return hash(key, start, length, seed) % hashLevelData[0].keyAmount;
+        } else {
+          return hashLevelData[i - 1].failedIndexes[
+              hash(key, start, length, seed) % hashLevelData[i].keyAmount];
         }
       }
     }
