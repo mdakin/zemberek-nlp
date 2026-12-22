@@ -4,7 +4,9 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Stopwatch;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -629,6 +631,115 @@ public class TurkishTokenizerTest {
       Assert.assertEquals(
           token.getText(), input.substring(token.getStart(), token.getEnd() + 1));
     }
+  }
+
+  private static void assertTokensEqual(List<Token> expected, List<Token> actual) {
+    Assert.assertEquals(expected.size(), actual.size());
+    for (int i = 0; i < expected.size(); i++) {
+      Token exp = expected.get(i);
+      Token act = actual.get(i);
+      Assert.assertEquals("Text mismatch at index " + i, exp.getText(), act.getText());
+      Assert.assertEquals("Type mismatch at index " + i, exp.getType(), act.getType());
+      Assert.assertEquals("Start mismatch at index " + i, exp.getStart(), act.getStart());
+      Assert.assertEquals("End mismatch at index " + i, exp.getEnd(), act.getEnd());
+    }
+  }
+
+  private static List<Token> drain(Iterator<Token> iterator) {
+    List<Token> result = new ArrayList<>();
+    while (iterator.hasNext()) {
+      result.add(iterator.next());
+    }
+    return result;
+  }
+
+  @Test
+  public void testEmptyInput() throws IOException {
+    for (TurkishTokenizer tokenizer : List.of(TurkishTokenizer.DEFAULT, TurkishTokenizer.ALL)) {
+      Assert.assertTrue(tokenizer.tokenize("").isEmpty());
+      Assert.assertTrue(tokenizer.tokenize(new StringReader("")).isEmpty());
+      Assert.assertFalse(tokenizer.getTokenIterator("").hasNext());
+      Assert.assertFalse(tokenizer.getTokenIterator(new StringReader("")).hasNext());
+    }
+  }
+
+  @Test
+  public void testStringReaderAndFileParityAcrossBmpAndSupplementaryUnicode() throws IOException {
+    String[] validInputs = {
+        "",
+        "hello",
+        "İğneada",
+        "Dr.",
+        "Hello world, Dr. Ali came at 10:20.",
+        "Şğüöçıİ şğüöçıİ — Prof. Dr. Çiğdem'in 25,5'lik öğünü!",
+        "iyi❤️ ▪\uFE0F زنبورك Bjørn",
+        "😀 Merhaba dünya!",
+        "Merhaba 😀 dünya! Dr. Ali",
+        "Dr. Ali geldi 😀",
+        "😀 Dr. Ahmet'in 🇹🇷 gezisi: 🥰 Prof. Ayşe 👨‍👩‍👧‍👦 vb. 🎉",
+        "🥰Dr. Ahmet😀vb.🎉"
+    };
+
+    TurkishTokenizer ignoreEmojiAndAbbrev = TurkishTokenizer.builder()
+        .acceptAll()
+        .ignoreTypes(Type.SpaceTab, Type.NewLine, Type.Emoji, Type.Abbreviation)
+        .build();
+    List<TurkishTokenizer> tokenizers =
+        List.of(TurkishTokenizer.DEFAULT, TurkishTokenizer.ALL, ignoreEmojiAndAbbrev);
+
+    Path tempFile = Files.createTempFile("zemberek-tokenizer-parity", ".txt");
+    try {
+      for (String input : validInputs) {
+        Files.writeString(tempFile, input, StandardCharsets.UTF_8);
+        for (TurkishTokenizer tokenizer : tokenizers) {
+          List<Token> fromString = tokenizer.tokenize(input);
+          List<Token> fromReader = tokenizer.tokenize(new StringReader(input));
+          List<Token> fromFile = tokenizer.tokenize(tempFile.toFile());
+          List<Token> fromStringIter = drain(tokenizer.getTokenIterator(input));
+          List<Token> fromReaderIter = drain(tokenizer.getTokenIterator(new StringReader(input)));
+          List<Token> fromFileIter = drain(tokenizer.getTokenIterator(tempFile.toFile()));
+
+          assertTokensEqual(fromReader, fromString);
+          assertTokensEqual(fromReader, fromFile);
+          assertTokensEqual(fromReader, fromStringIter);
+          assertTokensEqual(fromReader, fromReaderIter);
+          assertTokensEqual(fromReader, fromFileIter);
+
+          for (Token token : fromString) {
+            Assert.assertEquals(
+                token.getText(), input.substring(token.getStart(), token.getEnd() + 1));
+          }
+        }
+      }
+    } finally {
+      Files.deleteIfExists(tempFile);
+    }
+
+    // Lone surrogates (valid in Java Strings and StringReader, not representable in UTF-8 files).
+    String[] loneSurrogateInputs = {"a\uD83Db", "a\uDE00b", "a\uD83D", "a😀\uD83Db"};
+    for (String input : loneSurrogateInputs) {
+      for (TurkishTokenizer tokenizer : tokenizers) {
+        List<Token> fromString = tokenizer.tokenize(input);
+        List<Token> fromReader = tokenizer.tokenize(new StringReader(input));
+        assertTokensEqual(fromReader, fromString);
+        for (Token token : fromString) {
+          Assert.assertEquals(
+              token.getText(), input.substring(token.getStart(), token.getEnd() + 1));
+        }
+      }
+    }
+
+    // Concrete UTF-16 offset verification for supplementary emoji before an abbreviation.
+    List<Token> concrete = TurkishTokenizer.DEFAULT.tokenize("Merhaba 😀 dünya! Dr. Ali");
+    assertTokensEqual(
+        List.of(
+            new Token("Merhaba", Type.Word, 0, 6),
+            new Token("😀", Type.Emoji, 8, 9),
+            new Token("dünya", Type.Word, 11, 15),
+            new Token("!", Type.Punctuation, 16, 16),
+            new Token("Dr.", Type.Abbreviation, 18, 20),
+            new Token("Ali", Type.Word, 22, 24)),
+        concrete);
   }
 
   @Test

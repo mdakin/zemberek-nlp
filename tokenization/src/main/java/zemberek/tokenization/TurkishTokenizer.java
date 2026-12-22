@@ -60,15 +60,15 @@ public class TurkishTokenizer {
   }
 
   public List<Token> tokenize(File file) throws IOException {
-    return getAllTokens(lexerInstance(CharStreams.fromPath(file.toPath())));
+    return getAllTokens(lexerInstance(CharStreams.fromPath(file.toPath())), null);
   }
 
   public List<Token> tokenize(String input) {
-    return getAllTokens(lexerInstance(CharStreams.fromString(input)));
+    return getAllTokens(lexerInstance(CharStreams.fromString(input)), input);
   }
 
   public List<Token> tokenize(Reader reader) throws IOException {
-    return getAllTokens(lexerInstance(CharStreams.fromReader(reader)));
+    return getAllTokens(lexerInstance(CharStreams.fromReader(reader)), null);
   }
 
   public List<String> tokenizeToStrings(String input) {
@@ -89,20 +89,20 @@ public class TurkishTokenizer {
   }
 
   public Iterator<Token> getTokenIterator(String input) {
-    return new TokenIterator(this, lexerInstance(CharStreams.fromString(input)));
+    return new TokenIterator(this, lexerInstance(CharStreams.fromString(input)), input);
   }
 
   public Iterator<Token> getTokenIterator(File file) throws IOException {
-    return new TokenIterator(this, lexerInstance(CharStreams.fromPath(file.toPath())));
+    return new TokenIterator(this, lexerInstance(CharStreams.fromPath(file.toPath())), null);
   }
 
   public Iterator<Token> getTokenIterator(Reader reader) throws IOException {
-    return new TokenIterator(this, lexerInstance(CharStreams.fromReader(reader)));
+    return new TokenIterator(this, lexerInstance(CharStreams.fromReader(reader)), null);
   }
 
-  private List<Token> getAllTokens(TurkishLexer lexer) {
+  private List<Token> getAllTokens(TurkishLexer lexer, String source) {
     List<Token> tokens = new ArrayList<>();
-    TokenIterator iterator = new TokenIterator(this, lexer);
+    TokenIterator iterator = new TokenIterator(this, lexer, source);
     while (iterator.hasNext()) {
       tokens.add(iterator.next());
     }
@@ -212,18 +212,28 @@ public class TurkishTokenizer {
     private final TurkishLexer lexer;
     private final CharStream input;
     private final CustomLexerATNSimulator interp;
+    private final String directSource;
     private int deferredType;
     private int deferredStart;
     private int deferredStop;
     private int surrogateDelta;
     private Token nextToken;
 
-    private TokenIterator(TurkishTokenizer tokenizer, TurkishLexer lexer) {
+    private TokenIterator(TurkishTokenizer tokenizer, TurkishLexer lexer, String source) {
       this.tokenizer = tokenizer;
       this.lexer = lexer;
       this.input = lexer.getInputStream();
       this.interp = lexer.getInterpreter();
+      // Direct String.substring is safe iff code-point indices align 1:1 with UTF-16 char
+      // indices (no supplementary surrogate pairs and no dropped trailing lone high surrogate).
+      this.directSource = (source != null && source.length() == input.size()) ? source : null;
       this.nextToken = fetchNext();
+    }
+
+    private String sliceText(int start, int stop) {
+      return directSource != null
+          ? directSource.substring(start, stop + 1)
+          : input.getText(Interval.of(start, stop));
     }
 
     private int matchNextToken() {
@@ -275,7 +285,7 @@ public class TurkishTokenizer {
           int next2Start = interp.getTokenStartIndex();
           int next2Stop = input.index() - 1;
           if (next2Type == TurkishLexer.Punctuation && next2Start == next2Stop) {
-            String abbrev = input.getText(Interval.of(start, next2Stop));
+            String abbrev = sliceText(start, next2Stop);
             if (TurkishLexer.isAbbreviation(abbrev)) {
               if (tokenizer.typeIgnored(Type.Abbreviation)) {
                 continue;
@@ -290,9 +300,10 @@ public class TurkishTokenizer {
         }
 
         Token.Type type = convertType(antlrType);
-        if (antlrType == TurkishLexer.Emoji
-            || antlrType == TurkishLexer.UnknownWord
-            || antlrType == TurkishLexer.Unknown) {
+        if (directSource == null
+            && (antlrType == TurkishLexer.Emoji
+                || antlrType == TurkishLexer.UnknownWord
+                || antlrType == TurkishLexer.Unknown)) {
           String text = input.getText(Interval.of(start, stop));
           int charStart = start + surrogateDelta;
           surrogateDelta += text.length() - (stop - start + 1);
@@ -306,7 +317,7 @@ public class TurkishTokenizer {
           continue;
         }
         return new Token(
-            input.getText(Interval.of(start, stop)),
+            sliceText(start, stop),
             type,
             start + surrogateDelta,
             stop + surrogateDelta);
