@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import zemberek.core.hash.MultiLevelMphf;
 import zemberek.core.io.SimpleTextReader;
 import zemberek.core.logging.Log;
 import zemberek.core.math.LogMath;
@@ -237,13 +238,12 @@ public class LanguageIdentifier {
     return vals;
   }
 
-  private String[] getGrams(String content, int[] gramStarts) {
-    String[] grams = new String[gramStarts.length];
-    int i = 0;
-    for (int gramStart : gramStarts) {
-      grams[i++] = content.substring(gramStart, gramStart + order);
+  private int[] getInitialHashes(String content, int[] gramStarts) {
+    int[] hashes = new int[gramStarts.length];
+    for (int i = 0; i < gramStarts.length; i++) {
+      hashes[i] = MultiLevelMphf.hash(content, gramStarts[i], order, -1);
     }
-    return grams;
+    return hashes;
   }
 
   /**
@@ -402,13 +402,13 @@ public class LanguageIdentifier {
   }
 
   private String identifySamples(String input, int[] samplingPoints) {
-    String[] grams = getGrams(input, samplingPoints);
+    int[] initialHashes = getInitialHashes(input, samplingPoints);
     double max = -Double.MAX_VALUE;
     String maxLanguage = null;
     for (CharNgramLanguageModel model : models.values()) {
       double prob = 0;
-      for (String gram : grams) {
-        prob += model.gramProbability(gram);
+      for (int i = 0; i < samplingPoints.length; i++) {
+        prob += model.gramProbability(input, samplingPoints[i], order, initialHashes[i]);
       }
       if (prob > max) {
         max = prob;
@@ -429,13 +429,11 @@ public class LanguageIdentifier {
     for (CharNgramLanguageModel model : models.values()) {
       modelScores.add(new ModelScore(model, 0));
     }
-    String[] grams = getGrams(input, samplingPoints);
-    int gramCounter = 0;
-    while (gramCounter < grams.length) {
+    for (int start : samplingPoints) {
+      int initialHash = MultiLevelMphf.hash(input, start, order, -1);
       for (ModelScore modelScore : modelScores) {
-        modelScore.score += modelScore.model.gramProbability(grams[gramCounter]);
+        modelScore.score += modelScore.model.gramProbability(input, start, order, initialHash);
       }
-      gramCounter++;
     }
     Collections.sort(modelScores);
     return modelScores;
@@ -461,20 +459,18 @@ public class LanguageIdentifier {
     for (CharNgramLanguageModel model : models.values()) {
       modelScores.add(new ModelScore(model, 0));
     }
-    String[] grams = getGrams(input, samplingPoints);
-    int gramCounter = 0;
     int intervalCounter = 0;
-    while (gramCounter < grams.length) {
+    for (int start : samplingPoints) {
       if (intervalCounter == ELIMINATION_SAMPLE_STEP && modelScores.size() > 2) {
         intervalCounter = 0;
         Collections.sort(modelScores);
         modelScores = modelScores.subList(0, modelScores.size() / 2 + 1);
       }
+      int initialHash = MultiLevelMphf.hash(input, start, order, -1);
       for (ModelScore modelScore : modelScores) {
-        modelScore.score += modelScore.model.gramProbability(grams[gramCounter]);
+        modelScore.score += modelScore.model.gramProbability(input, start, order, initialHash);
       }
       intervalCounter++;
-      gramCounter++;
     }
     Collections.sort(modelScores);
     return modelScores;
@@ -509,7 +505,7 @@ public class LanguageIdentifier {
   }
 
   private IdResult identifyConf(String input, int[] samplingPoints) {
-    String[] grams = getGrams(input, samplingPoints);
+    int[] initialHashes = getInitialHashes(input, samplingPoints);
     double[] scores = new double[models.size()];
     double max = -Double.MAX_VALUE;
     int i = 0;
@@ -518,8 +514,9 @@ public class LanguageIdentifier {
     for (String modelId : modelIdArray) {
       CharNgramLanguageModel charNgramLanguageModel = models.get(modelId);
       double prob = 0;
-      for (String gram : grams) {
-        prob += charNgramLanguageModel.gramProbability(gram);
+      for (int j = 0; j < samplingPoints.length; j++) {
+        prob += charNgramLanguageModel
+            .gramProbability(input, samplingPoints[j], order, initialHashes[j]);
       }
       scores[i] = prob;
       totalScore = LogMath.logSum(totalScore, prob);

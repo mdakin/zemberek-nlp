@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
+import java.util.Objects;
 import zemberek.core.collections.Histogram;
 import zemberek.core.hash.IntHashKeyProvider;
 import zemberek.core.hash.Mphf;
@@ -30,13 +31,13 @@ public class CompressedCharNgramModel extends BaseCharNgramModel implements Char
   static final double BACK_OFF = -2;
   static final int FINGER_PRINT_MASK = (1 << 16) - 1;
   // all arrays below are 1 based
-  Mphf[] mphfs;
+  MultiLevelMphf[] mphfs;
   ProbData[] gramData;
   DoubleLookup[] lookups;
 
 
-  private CompressedCharNgramModel(int order, String modelId, Mphf[] mphfs, ProbData[] gramData,
-      DoubleLookup[] lookups) {
+  private CompressedCharNgramModel(int order, String modelId, MultiLevelMphf[] mphfs,
+      ProbData[] gramData, DoubleLookup[] lookups) {
     super(modelId, order);
     this.mphfs = mphfs;
     this.gramData = gramData;
@@ -133,14 +134,39 @@ public class CompressedCharNgramModel extends BaseCharNgramModel implements Char
       throw new IllegalArgumentException("Gram size is larger than order! gramSize="
           + gram.length() + " but order is:" + order);
     }
-    int o = gram.length();
-    int fingerPrint = MultiLevelMphf.hash(gram, -1);
-    int hash = mphfs[o].get(gram, fingerPrint);
-    if ((fingerPrint & FINGER_PRINT_MASK) == gramData[o].getFP(hash)) {
-      return lookups[o].get(gramData[o].getProbLookupIndex(hash));
-    } else {
-      return BACK_OFF + gramProbability(gram.substring(0, o - 1));
+    return gramProbability(gram, 0, gram.length(), MultiLevelMphf.hash(gram, -1));
+  }
+
+  @Override
+  public double gramProbability(String content, int start, int length, int initialHash) {
+    if (length < 0 || length > order) {
+      throw new IllegalArgumentException("Invalid gram size: " + length + " (order=" + order + ")");
     }
+    Objects.checkFromIndexSize(start, length, content.length());
+    if (length == 0) {
+      return UNK_CHAR_PENALTY;
+    }
+    int o = length;
+    int fingerPrint = initialHash;
+    int backoffCount = 0;
+    double result = UNK_CHAR_PENALTY;
+    while (o > 0) {
+      int hash = mphfs[o].get(content, start, o, fingerPrint);
+      if ((fingerPrint & FINGER_PRINT_MASK) == gramData[o].getFP(hash)) {
+        result = lookups[o].get(gramData[o].getProbLookupIndex(hash));
+        break;
+      }
+      backoffCount++;
+      o--;
+      if (o > 0) {
+        fingerPrint = MultiLevelMphf.hash(content, start, o, -1);
+      }
+    }
+    // Preserve recursive IEEE-754 addition order.
+    for (int i = 0; i < backoffCount; i++) {
+      result += BACK_OFF;
+    }
+    return result;
   }
 
   @Override
