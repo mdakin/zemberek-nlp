@@ -550,6 +550,49 @@ public class BiaffineDependencyModelTest {
     Assert.assertEquals(0, bDiag.uncertainContentCount(-1e6f));
   }
 
+  @Test
+  public void fastTanhMatchesMathTanhAcrossRangeAndSpecialValues() {
+    // Dense sweep across [-20, 20] covering the saturation transition around +-9.011f
+    int steps = 40_000;
+    for (int i = 0; i <= steps; i++) {
+      float x = -20.0f + (40.0f * i) / steps;
+      float expected = (float) Math.tanh(x);
+      float actual = BiaffineDependencyModel.fastTanh(x);
+      Assert.assertEquals("Mismatch at x=" + x, expected, actual, Math.ulp(expected));
+    }
+
+    // Small magnitudes down to 1e-7f remain within 1 ULP of Math.tanh
+    for (float x : new float[] {1e-4f, -1e-4f, 1e-7f, -1e-7f}) {
+      float expected = (float) Math.tanh(x);
+      Assert.assertEquals("Mismatch near zero at x=" + x,
+          expected, BiaffineDependencyModel.fastTanh(x), Math.ulp(expected));
+    }
+
+    // Sub-1e-10f cancellation region stays within 1e-15f absolute error
+    float[] tinyValues = {
+        0.0f, -0.0f, Float.MIN_VALUE, -Float.MIN_VALUE,
+        1e-20f, -1e-20f, 1e-10f, -1e-10f
+    };
+    for (float x : tinyValues) {
+      Assert.assertEquals("Mismatch for tiny x=" + x,
+          (float) Math.tanh(x), BiaffineDependencyModel.fastTanh(x), 1e-15f);
+    }
+    Assert.assertEquals(0.0f, BiaffineDependencyModel.fastTanh(0.0f), 0.0f);
+
+    // Saturation boundary (including non-clamped exp(+-20) edge), extremes, infinities, and NaN
+    float[] extremes = {
+        9.0f, -9.0f, 9.011f, -9.011f,
+        Math.nextDown(10.0f), Math.nextUp(-10.0f),
+        10.0f, -10.0f, 100.0f, -100.0f,
+        Float.MAX_VALUE, -Float.MAX_VALUE, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY
+    };
+    for (float x : extremes) {
+      Assert.assertEquals("Mismatch at extreme x=" + x,
+          (float) Math.tanh(x), BiaffineDependencyModel.fastTanh(x), 0.0f);
+    }
+    Assert.assertTrue(Float.isNaN(BiaffineDependencyModel.fastTanh(Float.NaN)));
+  }
+
   private static BiaffineDependencyModel cloneWithRelBiaffine(
       BiaffineDependencyModel m, QuantizedMatrix[] relBiaffine) {
     return new BiaffineDependencyModel(

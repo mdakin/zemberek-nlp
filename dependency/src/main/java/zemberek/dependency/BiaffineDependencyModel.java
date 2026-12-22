@@ -845,7 +845,7 @@ public final class BiaffineDependencyModel {
       for (int i = 0; i < h; i++) {
         float r = sigmoid(gi[i] + gh[i]);
         float z = sigmoid(gi[h + i] + gh[h + i]);
-        float n = (float) Math.tanh(gi[h2 + i] + r * gh[h2 + i]);
+        float n = fastTanh(gi[h2 + i] + r * gh[h2 + i]);
         float ht = (1.0f - z) * n + z * prevH[i];
         prevH[i] = ht;
         out[outOff + i] = ht;
@@ -855,6 +855,24 @@ public final class BiaffineDependencyModel {
 
   private static float sigmoid(float x) {
     return (float) (1.0 / (1.0 + Math.exp(-x)));
+  }
+
+  /**
+   * Computes {@code (float) Math.tanh(x)} via HotSpot-intrinsified {@link Math#exp(double)}
+   * instead of pure-Java {@code StrictMath.tanh}. Clamping at {@code +-10.0f} (above float
+   * saturation at {@code ~9.011f}) avoids overflow while preserving {@code NaN}; {@code -0.0f}
+   * normalizes to {@code +0.0f} and {@code |x| < 1e-16f} rounds toward {@code 0.0f} (acceptable
+   * for GRU activations).
+   */
+  static float fastTanh(float x) {
+    if (x >= 10.0f) {
+      return 1.0f;
+    }
+    if (x <= -10.0f) {
+      return -1.0f;
+    }
+    double e = Math.exp(-2.0 * x);
+    return (float) ((1.0 - e) / (1.0 + e));
   }
 
   private static void applyLeakyRelu(float[] arr, int off, int len) {
