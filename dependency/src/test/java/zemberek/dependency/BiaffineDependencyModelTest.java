@@ -1,10 +1,13 @@
 package zemberek.dependency;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.Callable;
@@ -17,6 +20,8 @@ import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import static zemberek.dependency.BiaffineDependencyModel.*;
+
 import zemberek.core.math.QuantizedMatrix;
 import zemberek.dependency.BiaffineDependencyModel.GruDirectionWeights;
 import zemberek.dependency.BiaffineDependencyModel.ParseDiagnostics;
@@ -135,7 +140,7 @@ public class BiaffineDependencyModelTest {
         projW, projB, lnGamma, lnBeta,
         fwd, bwd,
         arcDepW, arcDepB, arcHeadW, arcHeadB, arcBiaffine,
-        relDepW, relDepB, relHeadW, relHeadB, relBiaffine);
+        relDepW, relDepB, relHeadW, relHeadB, relBiaffine, true);
   }
 
   @Test
@@ -147,6 +152,13 @@ public class BiaffineDependencyModelTest {
     }
 
     BiaffineDependencyModel loaded = BiaffineDependencyModel.load(modelFile);
+    Arrays.asList(loaded.charConvW, loaded.inputProjW, loaded.arcDepW, loaded.arcHeadW, loaded.relDepW, loaded.relHeadW)
+        .forEach(Assert::assertNull);
+    for (int l = 0; l < loaded.gruLayers; l++) {
+      Arrays.asList(loaded.gruFwd[l].weightIh, loaded.gruFwd[l].weightHh,
+          loaded.gruBwd[l].weightIh, loaded.gruBwd[l].weightHh).forEach(Assert::assertNull);
+    }
+
     TurkishDependencyParser p1 = new TurkishDependencyParser(morphology, orig, ConlluFormatter.bounDefault());
     TurkishDependencyParser p2 = TurkishDependencyParser.fromModelFile(morphology, modelFile);
 
@@ -155,6 +167,17 @@ public class BiaffineDependencyModelTest {
     DependencyTree t2 = p2.parse(sentence);
 
     Assert.assertEquals(t1.toConllu(), t2.toConllu());
+
+    // Re-serializing a loaded model (with packed copies dropped) must round-trip bit-identically.
+    ByteArrayOutputStream reser = new ByteArrayOutputStream();
+    try (DataOutputStream out = new DataOutputStream(reser)) { loaded.write(out); }
+    BiaffineDependencyModel reloaded = BiaffineDependencyModel.load(new ByteArrayInputStream(reser.toByteArray()));
+    ConlluSentence proj = ConlluFormatter.bounDefault().projectSentence(morphology.analyzeAndDisambiguate(sentence));
+    RawPredictions r1 = loaded.predictRaw(proj), r2 = reloaded.predictRaw(proj);
+    Assert.assertArrayEquals(r1.heads, r2.heads);
+    Assert.assertArrayEquals(r1.deprels, r2.deprels);
+    Assert.assertTrue(Arrays.deepEquals(r1.arcScores, r2.arcScores));
+    Assert.assertTrue(Arrays.deepEquals(r1.relLogits, r2.relLogits));
     Assert.assertNotNull(t2.getRoot());
     Assert.assertEquals("root", t2.getRoot().deprel());
     Assert.assertEquals(t2.size(), t2.getSubtree(t2.getRoot().id()).size());
@@ -550,6 +573,108 @@ public class BiaffineDependencyModelTest {
     Assert.assertEquals(0, bDiag.uncertainContentCount(-1e6f));
   }
 
+  @Test
+  public void batchedTransposedForwardMatchesScalarReference() {
+    // Covers saxpy4 remainders 0..3 (for n and n+1), scratch growth (n=70 > 64), and short-after-long reuse.
+    String[] pool = {
+        "kar\tkar\tNOUN\tZero\tCase=Nom", "çocuk\tçocuk\tNOUN\tAttr\tCase=Loc|Number=Plur",
+        "k\tbilinmeyen\tPROPN\t_\t_", "İstanbul'daydı\tİstanbul\tPROPN\tZero\tCase=Loc|Number=Sing|Person=3"};
+    for (boolean int8 : new boolean[] {false, true}) {
+      BiaffineDependencyModel m = buildTinyModel(202604L, int8);
+      for (int n : new int[] {1, 2, 3, 4, 5, 7, 8, 70, 5, 1}) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) sb.append(i + 1).append('\t').append(pool[i % pool.length]).append("\t0\t_\t_\t_\n");
+        assertMatchesScalarReference(m, ConlluSentence.parseAll(sb.toString()).getFirst());
+      }
+    }
+  }
+
+  private static void assertMatchesScalarReference(BiaffineDependencyModel m, ConlluSentence sent) {
+    RawPredictions actual = m.predictRaw(sent);
+    int n = sent.size(), seqLen = n + 1;
+    int offUpos = m.lemmaDim + m.charOutDim, offXpos = offUpos + m.uposDim, offFeat = offXpos + m.xposDim;
+    float[] enc = new float[seqLen * m.inputProjDim];
+    for (int t = 0; t < seqLen; t++) {
+      float[] raw = new float[m.rawInputDim], proj = new float[m.inputProjDim];
+      var tok = t == 0 ? null : sent.tokens().get(t - 1);
+      m.lemmaEmb.rowToFloat(tok == null ? ROOT_ID : Math.max(UNK_ID, Arrays.asList(m.lemmaVocab).indexOf(normalizeLemma(tok.lemma()))), raw, 0);
+      m.uposEmb.rowToFloat(tok == null ? ROOT_ID : Math.max(UNK_ID, Arrays.asList(m.uposVocab).indexOf(tok.upos())), raw, offUpos);
+      m.xposEmb.rowToFloat(tok == null ? ROOT_ID : Math.max(UNK_ID, Arrays.asList(m.xposVocab).indexOf(tok.xpos())), raw, offXpos);
+      if (tok != null) {
+        refCharCnn(m, tok.form(), raw, m.lemmaDim);
+        int matched = 0;
+        for (String fp : tok.featPairs()) {
+          int fid = Arrays.asList(m.featVocab).indexOf(fp);
+          if (fid >= 0) { m.featEmb.addRowToFloat(fid, raw, offFeat); matched++; }
+        }
+        for (int c = 0; matched > 1 && c < m.featDim; c++) raw[offFeat + c] /= matched;
+      }
+      m.inputProjW.matVecAddBias(raw, 0, m.inputProjB, proj, 0);
+      float mean = 0f, var = 0f;
+      for (float v : proj) mean += v;
+      mean /= m.inputProjDim;
+      for (float v : proj) var += (v - mean) * (v - mean);
+      float invStd = (float) (1.0 / Math.sqrt(var / m.inputProjDim + LAYER_NORM_EPS));
+      for (int i = 0; i < m.inputProjDim; i++)
+        enc[t * m.inputProjDim + i] = Math.max(0f, (proj[i] - mean) * invStd * m.inputLnGamma[i] + m.inputLnBeta[i]);
+    }
+    for (int l = 0; l < m.gruLayers; l++) {
+      float[] next = new float[seqLen * m.encoderOutDim];
+      for (int dir = 0; dir < 2; dir++) {
+        GruDirectionWeights w = dir == 0 ? m.gruFwd[l] : m.gruBwd[l];
+        int h = m.gruHidden;
+        float[] prev = new float[h], gi = new float[3 * h], gh = new float[3 * h];
+        for (int s = 0; s < seqLen; s++) {
+          int t = dir == 0 ? s : seqLen - 1 - s;
+          w.weightIh.matVecAddBias(enc, t * w.weightIh.cols, w.biasIh, gi, 0);
+          w.weightHh.matVecAddBias(prev, 0, w.biasHh, gh, 0);
+          for (int i = 0; i < h; i++) {
+            float r = (float) (1.0 / (1.0 + Math.exp(-(gi[i] + gh[i]))));
+            float z = (float) (1.0 / (1.0 + Math.exp(-(gi[h + i] + gh[h + i]))));
+            float nv = (float) Math.tanh(gi[2 * h + i] + r * gh[2 * h + i]);
+            next[t * m.encoderOutDim + dir * h + i] = prev[i] = (1.0f - z) * nv + z * prev[i];
+          }
+        }
+      }
+      enc = next;
+    }
+    float[][] arcDep = refMlp(m.arcDepW, m.arcDepB, enc, seqLen), arcHead = refMlp(m.arcHeadW, m.arcHeadB, enc, seqLen);
+    float[][] relDep = refMlp(m.relDepW, m.relDepB, enc, seqLen), relHead = refMlp(m.relHeadW, m.relHeadB, enc, seqLen);
+    for (int dep = 1; dep <= n; dep++) {
+      for (int head = 0; head < seqLen; head++)
+        if (head != dep) Assert.assertEquals(m.arcBiaffine.bilinear(arcDep[dep], arcHead[head]), actual.arcScores[dep][head], 1e-4);
+      for (int c = 0; c < m.labelVocab.length; c++)
+        Assert.assertEquals(m.relBiaffine[c].bilinear(relDep[dep], relHead[actual.heads[dep - 1]]), actual.relLogits[dep - 1][c], 1e-4f);
+    }
+  }
+
+  private static void refCharCnn(BiaffineDependencyModel m, String form, float[] out, int off) {
+    int[] cps = normalizeNfc(form).codePoints().limit(MAX_WORD_CHARS).toArray();
+    int len = cps.length + 2, padded = Math.max(len, Arrays.stream(m.charKernelSizes).max().orElse(1));
+    float[] seq = new float[padded * m.charEmbDim], buf = new float[m.charNumFilters];
+    for (int i = 0; i < padded; i++) {
+      int cid = i == 0 ? CHAR_BOS_ID : i == len - 1 ? CHAR_EOS_ID : i >= len ? CHAR_PAD_ID
+          : Math.max(CHAR_UNK_ID, Arrays.asList(m.charVocab).indexOf(Character.toString(cps[i - 1])));
+      m.charEmb.rowToFloat(cid, seq, i * m.charEmbDim);
+    }
+    for (int ki = 0; ki < m.charKernelSizes.length; ki++) {
+      for (int pos = 0, k = m.charKernelSizes[ki]; pos <= Math.max(len, k) - k; pos++) {
+        m.charConvW[ki].matVecAddBias(seq, pos * m.charEmbDim, m.charConvB[ki], buf, 0);
+        for (int f = 0; f < m.charNumFilters; f++) out[off + ki * m.charNumFilters + f] = Math.max(out[off + ki * m.charNumFilters + f], buf[f]);
+      }
+    }
+  }
+
+  private static float[][] refMlp(QuantizedMatrix w, float[] b, float[] enc, int seqLen) {
+    float[][] out = new float[seqLen][w.rows + 1];
+    for (int t = 0; t < seqLen; t++) {
+      w.matVecAddBias(enc, t * w.cols, b, out[t], 0);
+      for (int i = 0; i < w.rows; i++) if (out[t][i] < 0f) out[t][i] *= LEAKY_RELU_SLOPE;
+      out[t][w.rows] = 1.0f;
+    }
+    return out;
+  }
+
   private static BiaffineDependencyModel cloneWithRelBiaffine(
       BiaffineDependencyModel m, QuantizedMatrix[] relBiaffine) {
     return new BiaffineDependencyModel(
@@ -560,6 +685,6 @@ public class BiaffineDependencyModelTest {
         m.inputProjW, m.inputProjB, m.inputLnGamma, m.inputLnBeta,
         m.gruFwd, m.gruBwd,
         m.arcDepW, m.arcDepB, m.arcHeadW, m.arcHeadB, m.arcBiaffine,
-        m.relDepW, m.relDepB, m.relHeadW, m.relHeadB, relBiaffine);
+        m.relDepW, m.relDepB, m.relHeadW, m.relHeadB, relBiaffine, true);
   }
 }
