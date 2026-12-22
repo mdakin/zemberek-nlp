@@ -16,6 +16,7 @@ import java.util.zip.GZIPInputStream;
 import zemberek.core.collections.IntIntMap;
 import zemberek.core.collections.UIntValueMap;
 import zemberek.core.math.QuantizedMatrix;
+import zemberek.core.math.QuantizedMatrix.TransposedFloatMatrix;
 import zemberek.core.turkish.Turkish;
 import zemberek.morphology.analysis.format.ConlluSentence;
 import zemberek.morphology.analysis.format.ConlluToken;
@@ -60,32 +61,44 @@ public final class BiaffineDependencyModel {
   static final float JOINT_REL_SCORE_WEIGHT = 0.5f;
 
   static final class GruDirectionWeights {
-    final QuantizedMatrix weightIh; // [3 * hidden, inDim]
+    final QuantizedMatrix weightIh; // [3 * hidden, inDim]; null on load()
+    final TransposedFloatMatrix weightIhT;
     final float[] biasIh;           // [3 * hidden]
-    final QuantizedMatrix weightHh; // [3 * hidden, hidden]
+    final QuantizedMatrix weightHh; // [3 * hidden, hidden]; null on load()
+    final TransposedFloatMatrix weightHhT;
     final float[] biasHh;           // [3 * hidden]
 
     GruDirectionWeights(
         QuantizedMatrix weightIh, float[] biasIh, QuantizedMatrix weightHh, float[] biasHh) {
-      this.weightIh = weightIh;
+      this(weightIh, biasIh, weightHh, biasHh, true);
+    }
+
+    private GruDirectionWeights(
+        QuantizedMatrix weightIh, float[] biasIh, QuantizedMatrix weightHh, float[] biasHh,
+        boolean retainPacked) {
+      this.weightIh = retainPacked ? weightIh : null;
+      this.weightIhT = weightIh.toTransposedFloat();
       this.biasIh = biasIh;
-      this.weightHh = weightHh;
+      this.weightHh = retainPacked ? weightHh : null;
+      this.weightHhT = weightHh.toTransposedFloat();
       this.biasHh = biasHh;
     }
 
     void write(DataOutputStream out) throws IOException {
-      weightIh.write(out);
+      writeMatrix(out, weightIh, weightIhT);
       writeFloatArray(out, biasIh);
-      weightHh.write(out);
+      writeMatrix(out, weightHh, weightHhT);
       writeFloatArray(out, biasHh);
     }
 
-    static GruDirectionWeights read(DataInputStream in) throws IOException {
-      QuantizedMatrix wIh = QuantizedMatrix.read(in);
-      float[] bIh = readFloatArray(in);
-      QuantizedMatrix wHh = QuantizedMatrix.read(in);
-      float[] bHh = readFloatArray(in);
-      return new GruDirectionWeights(wIh, bIh, wHh, bHh);
+    static GruDirectionWeights read(
+        DataInputStream in, int gateDim, int inDim, int hidden, String name) throws IOException {
+      return new GruDirectionWeights(
+          checkShape(QuantizedMatrix.read(in), gateDim, inDim, name + ".weightIh"),
+          checkLen(readFloatArray(in), gateDim, name + ".biasIh"),
+          checkShape(QuantizedMatrix.read(in), gateDim, hidden, name + ".weightHh"),
+          checkLen(readFloatArray(in), gateDim, name + ".biasHh"),
+          false);
     }
   }
 
@@ -199,14 +212,16 @@ public final class BiaffineDependencyModel {
   // Embeddings & CharCNN
   final QuantizedMatrix lemmaEmb;    // [V_lemma, lemmaDim]
   final QuantizedMatrix charEmb;     // [V_char, charEmbDim]
-  final QuantizedMatrix[] charConvW; // per kernel k: [charNumFilters, k * charEmbDim]
+  final QuantizedMatrix[] charConvW; // per kernel k: [charNumFilters, k * charEmbDim]; null on load()
+  final TransposedFloatMatrix[] charConvWT;
   final float[][] charConvB;         // per kernel k: [charNumFilters]
   final QuantizedMatrix uposEmb;     // [V_upos, uposDim]
   final QuantizedMatrix xposEmb;     // [V_xpos, xposDim]
   final QuantizedMatrix featEmb;     // [V_feat, featDim]
 
   // Input projection + LayerNorm
-  final QuantizedMatrix inputProjW;  // [inputProjDim, rawInputDim]
+  final QuantizedMatrix inputProjW;  // [inputProjDim, rawInputDim]; null on load()
+  final TransposedFloatMatrix inputProjWT;
   final float[] inputProjB;          // [inputProjDim]
   final float[] inputLnGamma;        // [inputProjDim]
   final float[] inputLnBeta;         // [inputProjDim]
@@ -216,16 +231,20 @@ public final class BiaffineDependencyModel {
   final GruDirectionWeights[] gruBwd; // [gruLayers]
 
   // Arc MLP + Biaffine
-  final QuantizedMatrix arcDepW;     // [arcMlpDim, encoderOutDim]
+  final QuantizedMatrix arcDepW;     // [arcMlpDim, encoderOutDim]; null on load()
+  final TransposedFloatMatrix arcDepWT;
   final float[] arcDepB;             // [arcMlpDim]
-  final QuantizedMatrix arcHeadW;    // [arcMlpDim, encoderOutDim]
+  final QuantizedMatrix arcHeadW;    // [arcMlpDim, encoderOutDim]; null on load()
+  final TransposedFloatMatrix arcHeadWT;
   final float[] arcHeadB;            // [arcMlpDim]
   final QuantizedMatrix arcBiaffine; // [arcMlpDim + 1, arcMlpDim + 1]
 
   // Rel MLP + Biaffine
-  final QuantizedMatrix relDepW;     // [relMlpDim, encoderOutDim]
+  final QuantizedMatrix relDepW;     // [relMlpDim, encoderOutDim]; null on load()
+  final TransposedFloatMatrix relDepWT;
   final float[] relDepB;             // [relMlpDim]
-  final QuantizedMatrix relHeadW;    // [relMlpDim, encoderOutDim]
+  final QuantizedMatrix relHeadW;    // [relMlpDim, encoderOutDim]; null on load()
+  final TransposedFloatMatrix relHeadWT;
   final float[] relHeadB;            // [relMlpDim]
   final QuantizedMatrix[] relBiaffine; // [numLabels], each [relMlpDim + 1, relMlpDim + 1]
 
@@ -272,7 +291,8 @@ public final class BiaffineDependencyModel {
       float[] relDepB,
       QuantizedMatrix relHeadW,
       float[] relHeadB,
-      QuantizedMatrix[] relBiaffine) {
+      QuantizedMatrix[] relBiaffine,
+      boolean retainPacked) {
     this.lemmaDim = lemmaDim;
     this.charEmbDim = charEmbDim;
     this.charKernelSizes = charKernelSizes.clone();
@@ -317,25 +337,34 @@ public final class BiaffineDependencyModel {
 
     this.lemmaEmb = lemmaEmb;
     this.charEmb = charEmb;
-    this.charConvW = charConvW;
+    this.charConvW = retainPacked ? charConvW : null;
+    this.charConvWT = new TransposedFloatMatrix[charConvW.length];
+    for (int i = 0; i < charConvW.length; i++) {
+      this.charConvWT[i] = charConvW[i].toTransposedFloat();
+    }
     this.charConvB = charConvB;
     this.uposEmb = uposEmb;
     this.xposEmb = xposEmb;
     this.featEmb = featEmb;
-    this.inputProjW = inputProjW;
+    this.inputProjW = retainPacked ? inputProjW : null;
+    this.inputProjWT = inputProjW.toTransposedFloat();
     this.inputProjB = inputProjB;
     this.inputLnGamma = inputLnGamma;
     this.inputLnBeta = inputLnBeta;
     this.gruFwd = gruFwd;
     this.gruBwd = gruBwd;
-    this.arcDepW = arcDepW;
+    this.arcDepW = retainPacked ? arcDepW : null;
+    this.arcDepWT = arcDepW.toTransposedFloat();
     this.arcDepB = arcDepB;
-    this.arcHeadW = arcHeadW;
+    this.arcHeadW = retainPacked ? arcHeadW : null;
+    this.arcHeadWT = arcHeadW.toTransposedFloat();
     this.arcHeadB = arcHeadB;
     this.arcBiaffine = arcBiaffine;
-    this.relDepW = relDepW;
+    this.relDepW = retainPacked ? relDepW : null;
+    this.relDepWT = relDepW.toTransposedFloat();
     this.relDepB = relDepB;
-    this.relHeadW = relHeadW;
+    this.relHeadW = retainPacked ? relHeadW : null;
+    this.relHeadWT = relHeadW.toTransposedFloat();
     this.relHeadB = relHeadB;
     this.relBiaffine = relBiaffine;
 
@@ -463,9 +492,8 @@ public final class BiaffineDependencyModel {
     float[] layerIn = sc.layerIn;
     float[] layerOut = sc.layerOut;
     for (int l = 0; l < gruLayers; l++) {
-      int inDim = (l == 0) ? inputProjDim : encoderOutDim;
-      runGruDirection(gruFwd[l], layerIn, inDim, seqLen, true, layerOut, 0, sc);
-      runGruDirection(gruBwd[l], layerIn, inDim, seqLen, false, layerOut, gruHidden, sc);
+      runGruDirection(gruFwd[l], layerIn, seqLen, true, layerOut, 0, sc);
+      runGruDirection(gruBwd[l], layerIn, seqLen, false, layerOut, gruHidden, sc);
       if (l + 1 < gruLayers) {
         float[] tmp = layerIn;
         layerIn = layerOut;
@@ -478,17 +506,8 @@ public final class BiaffineDependencyModel {
     int arcDim1 = arcMlpDim + 1;
     float[] arcDep = sc.arcDep;   // [seqLen * (arcMlpDim + 1)], last slot = 1.0f
     float[] arcHead = sc.arcHead; // [seqLen * (arcMlpDim + 1)], last slot = 1.0f
-    for (int t = 0; t < seqLen; t++) {
-      int encOff = t * encoderOutDim;
-      int arcOff = t * arcDim1;
-      arcDepW.matVecAddBias(enc, encOff, arcDepB, arcDep, arcOff);
-      applyLeakyRelu(arcDep, arcOff, arcMlpDim);
-      arcDep[arcOff + arcMlpDim] = 1.0f;
-
-      arcHeadW.matVecAddBias(enc, encOff, arcHeadB, arcHead, arcOff);
-      applyLeakyRelu(arcHead, arcOff, arcMlpDim);
-      arcHead[arcOff + arcMlpDim] = 1.0f;
-    }
+    projectMlpWithBiasSlot(arcDepWT, enc, arcDepB, arcDep, 1, n, sc);
+    projectMlpWithBiasSlot(arcHeadWT, enc, arcHeadB, arcHead, 0, seqLen, sc);
 
     double[][] arcScores = new double[seqLen][seqLen];
     float[] tmpArc = sc.tmpArc;
@@ -513,19 +532,8 @@ public final class BiaffineDependencyModel {
     int relDim1 = relMlpDim + 1;
     float[] relDep = sc.relDep;
     float[] relHead = sc.relHead;
-    for (int t = 0; t < seqLen; t++) {
-      int encOff = t * encoderOutDim;
-      int relOff = t * relDim1;
-      if (t > 0) {
-        relDepW.matVecAddBias(enc, encOff, relDepB, relDep, relOff);
-        applyLeakyRelu(relDep, relOff, relMlpDim);
-        relDep[relOff + relMlpDim] = 1.0f;
-      }
-
-      relHeadW.matVecAddBias(enc, encOff, relHeadB, relHead, relOff);
-      applyLeakyRelu(relHead, relOff, relMlpDim);
-      relHead[relOff + relMlpDim] = 1.0f;
-    }
+    projectMlpWithBiasSlot(relDepWT, enc, relDepB, relDep, 1, n, sc);
+    projectMlpWithBiasSlot(relHeadWT, enc, relHeadB, relHead, 0, seqLen, sc);
 
     // 5. Top-K joint arc + label compatibility before MST decoding.
     // Factor u_dep^T * W_c once per dependent so scoring all K candidate heads costs only K dot
@@ -685,42 +693,39 @@ public final class BiaffineDependencyModel {
 
   private void encodeTokenInputs(ConlluSentence sentence, Scratch sc) {
     int n = sentence.size();
-    float[] raw = sc.rawToken;
-    float[] proj = sc.projToken;
+    int seqLen = n + 1;
+    float[] rawTokens = sc.rawTokens;
+    Arrays.fill(rawTokens, 0, seqLen * rawInputDim, 0f);
 
     int offChar = lemmaDim;
     int offUpos = offChar + charOutDim;
     int offXpos = offUpos + uposDim;
     int offFeat = offXpos + xposDim;
 
-    // t = 0: synthetic <ROOT>
-    Arrays.fill(raw, 0f);
-    lemmaEmb.rowToFloat(ROOT_ID, raw, 0);
-    // char-CNN output for <ROOT> is zeros
-    uposEmb.rowToFloat(ROOT_ID, raw, offUpos);
-    xposEmb.rowToFloat(ROOT_ID, raw, offXpos);
-    // feat bag for <ROOT> is zeros
-    projectAndNorm(raw, proj, sc.layerIn, 0);
+    // t = 0: synthetic <ROOT> (char-CNN and feat bag stay zeros)
+    lemmaEmb.rowToFloat(ROOT_ID, rawTokens, 0);
+    uposEmb.rowToFloat(ROOT_ID, rawTokens, offUpos);
+    xposEmb.rowToFloat(ROOT_ID, rawTokens, offXpos);
 
     // t = 1..n: syntactic CoNLL-U tokens
     List<ConlluToken> tokens = sentence.tokens();
     for (int i = 0; i < n; i++) {
       ConlluToken tok = tokens.get(i);
-      Arrays.fill(raw, 0f);
+      int base = (i + 1) * rawInputDim;
 
       // Lemma embedding (Unicode NFC + Turkish lowercase)
       String normLemma = normalizeLemma(tok.lemma());
       int lemmaId = lookupId(lemmaToId, normLemma);
-      lemmaEmb.rowToFloat(lemmaId, raw, 0);
+      lemmaEmb.rowToFloat(lemmaId, rawTokens, base);
 
       // Character CNN over surface form
-      encodeCharCnn(tok.form(), raw, offChar, sc);
+      encodeCharCnn(tok.form(), rawTokens, base + offChar, sc);
 
       // UPOS & XPOS embeddings
       int uposId = lookupId(uposToId, tok.upos());
       int xposId = lookupId(xposToId, tok.xpos());
-      uposEmb.rowToFloat(uposId, raw, offUpos);
-      xposEmb.rowToFloat(xposId, raw, offXpos);
+      uposEmb.rowToFloat(uposId, rawTokens, base + offUpos);
+      xposEmb.rowToFloat(xposId, rawTokens, base + offXpos);
 
       // Mean UD morphological feature-bag embedding
       List<String> featPairs = tok.featPairs();
@@ -728,18 +733,24 @@ public final class BiaffineDependencyModel {
       for (String fp : featPairs) {
         int fid = fp != null ? featToId.get(fp) : -1;
         if (fid >= 0) {
-          featEmb.addRowToFloat(fid, raw, offFeat);
+          featEmb.addRowToFloat(fid, rawTokens, base + offFeat);
           matchedFeats++;
         }
       }
       if (matchedFeats > 1) {
         float inv = 1.0f / matchedFeats;
+        int featBase = base + offFeat;
         for (int c = 0; c < featDim; c++) {
-          raw[offFeat + c] *= inv;
+          rawTokens[featBase + c] *= inv;
         }
       }
+    }
 
-      projectAndNorm(raw, proj, sc.layerIn, (i + 1) * inputProjDim);
+    float[] layerIn = sc.layerIn;
+    inputProjWT.matMulAddBiasBatch(
+        rawTokens, 0, inputProjB, layerIn, 0, seqLen, sc.b0, sc.b1, sc.b2, sc.b3);
+    for (int t = 0; t < seqLen; t++) {
+      layerNormReluInPlace(layerIn, t * inputProjDim);
     }
   }
 
@@ -773,55 +784,41 @@ public final class BiaffineDependencyModel {
       charEmb.rowToFloat(charIds[i], charSeq, i * charEmbDim);
     }
 
-    float[] convBuf = sc.convOut;
     int cursor = outOff;
     for (int ki = 0; ki < charKernelSizes.length; ki++) {
       int k = charKernelSizes[ki];
       int effLen = Math.max(len, k);
       int numWindows = effLen - k + 1;
-      QuantizedMatrix w = charConvW[ki];
-      float[] b = charConvB[ki];
-
-      Arrays.fill(out, cursor, cursor + charNumFilters, Float.NEGATIVE_INFINITY);
-      for (int pos = 0; pos < numWindows; pos++) {
-        w.matVecAddBias(charSeq, pos * charEmbDim, b, convBuf, 0);
-        for (int f = 0; f < charNumFilters; f++) {
-          float v = convBuf[f] > 0f ? convBuf[f] : 0f; // ReLU
-          if (v > out[cursor + f]) {
-            out[cursor + f] = v;
-          }
-        }
-      }
+      charConvWT[ki].charCnnMaxPool(
+          charSeq, charEmbDim, numWindows, charConvB[ki], out, cursor, sc.b0, sc.b1, sc.b2, sc.b3);
       cursor += charNumFilters;
     }
   }
 
-  private void projectAndNorm(float[] raw, float[] proj, float[] dest, int destOff) {
-    inputProjW.matVecAddBias(raw, 0, inputProjB, proj, 0);
+  private void layerNormReluInPlace(float[] vec, int off) {
     // LayerNorm (eps = 1e-5) + ReLU
     int d = inputProjDim;
     float mean = 0f;
     for (int i = 0; i < d; i++) {
-      mean += proj[i];
+      mean += vec[off + i];
     }
     mean /= d;
     float var = 0f;
     for (int i = 0; i < d; i++) {
-      float diff = proj[i] - mean;
+      float diff = vec[off + i] - mean;
       var += diff * diff;
     }
     var /= d;
     float invStd = (float) (1.0 / Math.sqrt(var + LAYER_NORM_EPS));
     for (int i = 0; i < d; i++) {
-      float norm = (proj[i] - mean) * invStd * inputLnGamma[i] + inputLnBeta[i];
-      dest[destOff + i] = norm > 0f ? norm : 0f; // ReLU
+      float norm = (vec[off + i] - mean) * invStd * inputLnGamma[i] + inputLnBeta[i];
+      vec[off + i] = norm > 0f ? norm : 0f; // ReLU
     }
   }
 
   private void runGruDirection(
       GruDirectionWeights w,
       float[] input,
-      int inDim,
       int seqLen,
       boolean forward,
       float[] out,
@@ -829,23 +826,27 @@ public final class BiaffineDependencyModel {
       Scratch sc) {
     int h = gruHidden;
     int h2 = 2 * h;
+    int h3 = 3 * h;
     float[] prevH = sc.gruPrevH;
-    float[] gi = sc.gruGi;
+    float[] giAll = sc.gruGiAll;
     float[] gh = sc.gruGh;
-    Arrays.fill(prevH, 0f);
 
+    w.weightIhT.matMulAddBiasBatch(
+        input, 0, w.biasIh, giAll, 0, seqLen, sc.b0, sc.b1, sc.b2, sc.b3);
+
+    Arrays.fill(prevH, 0f);
     int start = forward ? 0 : seqLen - 1;
     int end = forward ? seqLen : -1;
     int step = forward ? 1 : -1;
 
     for (int t = start; t != end; t += step) {
-      w.weightIh.matVecAddBias(input, t * inDim, w.biasIh, gi, 0);
-      w.weightHh.matVecAddBias(prevH, 0, w.biasHh, gh, 0);
+      w.weightHhT.matVecAddBiasZeroBased(prevH, 0, w.biasHh, gh);
+      int giOff = t * h3;
       int outOff = t * encoderOutDim + outDirOffset;
       for (int i = 0; i < h; i++) {
-        float r = sigmoid(gi[i] + gh[i]);
-        float z = sigmoid(gi[h + i] + gh[h + i]);
-        float n = (float) Math.tanh(gi[h2 + i] + r * gh[h2 + i]);
+        float r = sigmoid(giAll[giOff + i] + gh[i]);
+        float z = sigmoid(giAll[giOff + h + i] + gh[h + i]);
+        float n = (float) Math.tanh(giAll[giOff + h2 + i] + r * gh[h2 + i]);
         float ht = (1.0f - z) * n + z * prevH[i];
         prevH[i] = ht;
         out[outOff + i] = ht;
@@ -857,12 +858,21 @@ public final class BiaffineDependencyModel {
     return (float) (1.0 / (1.0 + Math.exp(-x)));
   }
 
-  private static void applyLeakyRelu(float[] arr, int off, int len) {
-    for (int i = 0; i < len; i++) {
-      float v = arr[off + i];
-      if (v < 0f) {
-        arr[off + i] = v * LEAKY_RELU_SLOPE;
+  private static void projectMlpWithBiasSlot(
+      TransposedFloatMatrix w, float[] enc, float[] bias, float[] dst,
+      int startTok, int count, Scratch sc) {
+    int dim = w.rows;
+    int dim1 = dim + 1;
+    float[] tmp = sc.mlpTmp;
+    w.matMulAddBiasBatch(enc, startTok, bias, tmp, 0, count, sc.b0, sc.b1, sc.b2, sc.b3);
+    for (int k = 0; k < count; k++) {
+      int srcOff = k * dim;
+      int dstOff = (startTok + k) * dim1;
+      for (int i = 0; i < dim; i++) {
+        float v = tmp[srcOff + i];
+        dst[dstOff + i] = v < 0f ? v * LEAKY_RELU_SLOPE : v;
       }
+      dst[dstOff + dim] = 1.0f;
     }
   }
 
@@ -980,16 +990,14 @@ public final class BiaffineDependencyModel {
       } catch (ArithmeticException e) {
         throw new IOException("CharCNN kernel width overflow at index " + i, e);
       }
-      charConvW[i] = checkShape(QuantizedMatrix.read(in), charNumFilters, kWidth, "charConvW[" + i + "]")
-          .unpackToFloat();
+      charConvW[i] = checkShape(QuantizedMatrix.read(in), charNumFilters, kWidth, "charConvW[" + i + "]");
       charConvB[i] = checkLen(readFloatArray(in), charNumFilters, "charConvB[" + i + "]");
     }
     QuantizedMatrix uposEmb = checkShape(QuantizedMatrix.read(in), uposVocab.length, uposDim, "uposEmb");
     QuantizedMatrix xposEmb = checkShape(QuantizedMatrix.read(in), xposVocab.length, xposDim, "xposEmb");
     QuantizedMatrix featEmb = checkShape(QuantizedMatrix.read(in), featVocab.length, featDim, "featEmb");
 
-    QuantizedMatrix inputProjW = checkShape(QuantizedMatrix.read(in), inputProjDim, rawInputDim, "inputProjW")
-        .unpackToFloat();
+    QuantizedMatrix inputProjW = checkShape(QuantizedMatrix.read(in), inputProjDim, rawInputDim, "inputProjW");
     float[] inputProjB = checkLen(readFloatArray(in), inputProjDim, "inputProjB");
     float[] inputLnGamma = checkLen(readFloatArray(in), inputProjDim, "inputLnGamma");
     float[] inputLnBeta = checkLen(readFloatArray(in), inputProjDim, "inputLnBeta");
@@ -998,22 +1006,20 @@ public final class BiaffineDependencyModel {
     GruDirectionWeights[] gruBwd = new GruDirectionWeights[gruLayers];
     for (int l = 0; l < gruLayers; l++) {
       int layerInDim = (l == 0) ? inputProjDim : encOutDim;
-      gruFwd[l] = unpackGru(
-          validateGruWeights(GruDirectionWeights.read(in), gruGateDim, layerInDim, gruHidden, "gruFwd[" + l + "]"));
-      gruBwd[l] = unpackGru(
-          validateGruWeights(GruDirectionWeights.read(in), gruGateDim, layerInDim, gruHidden, "gruBwd[" + l + "]"));
+      gruFwd[l] = GruDirectionWeights.read(in, gruGateDim, layerInDim, gruHidden, "gruFwd[" + l + "]");
+      gruBwd[l] = GruDirectionWeights.read(in, gruGateDim, layerInDim, gruHidden, "gruBwd[" + l + "]");
     }
 
-    QuantizedMatrix arcDepW = checkShape(QuantizedMatrix.read(in), arcMlpDim, encOutDim, "arcDepW").unpackToFloat();
+    QuantizedMatrix arcDepW = checkShape(QuantizedMatrix.read(in), arcMlpDim, encOutDim, "arcDepW");
     float[] arcDepB = checkLen(readFloatArray(in), arcMlpDim, "arcDepB");
-    QuantizedMatrix arcHeadW = checkShape(QuantizedMatrix.read(in), arcMlpDim, encOutDim, "arcHeadW").unpackToFloat();
+    QuantizedMatrix arcHeadW = checkShape(QuantizedMatrix.read(in), arcMlpDim, encOutDim, "arcHeadW");
     float[] arcHeadB = checkLen(readFloatArray(in), arcMlpDim, "arcHeadB");
     QuantizedMatrix arcBiaffine = checkShape(QuantizedMatrix.read(in), arcMlpDim + 1, arcMlpDim + 1, "arcBiaffine")
         .unpackToFloat();
 
-    QuantizedMatrix relDepW = checkShape(QuantizedMatrix.read(in), relMlpDim, encOutDim, "relDepW").unpackToFloat();
+    QuantizedMatrix relDepW = checkShape(QuantizedMatrix.read(in), relMlpDim, encOutDim, "relDepW");
     float[] relDepB = checkLen(readFloatArray(in), relMlpDim, "relDepB");
-    QuantizedMatrix relHeadW = checkShape(QuantizedMatrix.read(in), relMlpDim, encOutDim, "relHeadW").unpackToFloat();
+    QuantizedMatrix relHeadW = checkShape(QuantizedMatrix.read(in), relMlpDim, encOutDim, "relHeadW");
     float[] relHeadB = checkLen(readFloatArray(in), relMlpDim, "relHeadB");
     QuantizedMatrix[] relBiaffine = new QuantizedMatrix[labelVocab.length];
     for (int c = 0; c < labelVocab.length; c++) {
@@ -1030,7 +1036,8 @@ public final class BiaffineDependencyModel {
         inputProjW, inputProjB, inputLnGamma, inputLnBeta,
         gruFwd, gruBwd,
         arcDepW, arcDepB, arcHeadW, arcHeadB, arcBiaffine,
-        relDepW, relDepB, relHeadW, relHeadB, relBiaffine);
+        relDepW, relDepB, relHeadW, relHeadB, relBiaffine,
+        false);
   }
 
   void write(DataOutputStream out) throws IOException {
@@ -1063,14 +1070,14 @@ public final class BiaffineDependencyModel {
     lemmaEmb.write(out);
     charEmb.write(out);
     for (int i = 0; i < charKernelSizes.length; i++) {
-      charConvW[i].write(out);
+      writeMatrix(out, charConvW != null ? charConvW[i] : null, charConvWT[i]);
       writeFloatArray(out, charConvB[i]);
     }
     uposEmb.write(out);
     xposEmb.write(out);
     featEmb.write(out);
 
-    inputProjW.write(out);
+    writeMatrix(out, inputProjW, inputProjWT);
     writeFloatArray(out, inputProjB);
     writeFloatArray(out, inputLnGamma);
     writeFloatArray(out, inputLnBeta);
@@ -1080,19 +1087,25 @@ public final class BiaffineDependencyModel {
       gruBwd[l].write(out);
     }
 
-    arcDepW.write(out);
+    writeMatrix(out, arcDepW, arcDepWT);
     writeFloatArray(out, arcDepB);
-    arcHeadW.write(out);
+    writeMatrix(out, arcHeadW, arcHeadWT);
     writeFloatArray(out, arcHeadB);
     arcBiaffine.write(out);
 
-    relDepW.write(out);
+    writeMatrix(out, relDepW, relDepWT);
     writeFloatArray(out, relDepB);
-    relHeadW.write(out);
+    writeMatrix(out, relHeadW, relHeadWT);
     writeFloatArray(out, relHeadB);
     for (QuantizedMatrix m : relBiaffine) {
       m.write(out);
     }
+  }
+
+  private static void writeMatrix(
+      DataOutputStream out, QuantizedMatrix packed, TransposedFloatMatrix transposed)
+      throws IOException {
+    (packed != null ? packed : transposed.toRowMajorFloat()).write(out);
   }
 
   private static void writeFloatArray(DataOutputStream out, float[] arr) throws IOException {
@@ -1178,44 +1191,33 @@ public final class BiaffineDependencyModel {
     return arr;
   }
 
-  private static GruDirectionWeights validateGruWeights(
-      GruDirectionWeights w, int gateDim, int inDim, int hidden, String name) throws IOException {
-    checkShape(w.weightIh, gateDim, inDim, name + ".weightIh");
-    checkLen(w.biasIh, gateDim, name + ".biasIh");
-    checkShape(w.weightHh, gateDim, hidden, name + ".weightHh");
-    checkLen(w.biasHh, gateDim, name + ".biasHh");
-    return w;
-  }
-
-  private static GruDirectionWeights unpackGru(GruDirectionWeights w) {
-    return new GruDirectionWeights(
-        w.weightIh.unpackToFloat(), w.biasIh, w.weightHh.unpackToFloat(), w.biasHh);
-  }
-
   /** Reusable per-thread scratch buffers to keep per-sentence heap allocation minimal. */
   private static final class Scratch {
+    final int rawInputDim;
     final int maxLayerDim;
+    final int gruGateDim;
+    final int maxMlpDim;
     final int arcDim1;
     final int relDim1;
     final int numLabels;
     final int maxKernelSize;
 
-    final float[] rawToken;
-    final float[] projToken;
     final int[] charIds;
     final float[] charSeq;
-    final float[] convOut;
     final float[] gruPrevH;
-    final float[] gruGi;
     final float[] gruGh;
+    final float[] b0, b1, b2, b3;
     final float[] tmpArc;
     final float[] uRel;
     final float[] vRel;
     final float[] depRelW;
 
     int seqCap;
+    float[] rawTokens;
     float[] layerIn;
     float[] layerOut;
+    float[] gruGiAll;
+    float[] mlpTmp;
     float[] arcDep;
     float[] arcHead;
     float[] relDep;
@@ -1224,7 +1226,10 @@ public final class BiaffineDependencyModel {
     float[] topRelLogits;
 
     Scratch(BiaffineDependencyModel m) {
+      this.rawInputDim = m.rawInputDim;
       this.maxLayerDim = Math.max(m.inputProjDim, m.encoderOutDim);
+      this.gruGateDim = 3 * m.gruHidden;
+      this.maxMlpDim = Math.max(m.arcMlpDim, m.relMlpDim);
       this.arcDim1 = m.arcMlpDim + 1;
       this.relDim1 = m.relMlpDim + 1;
       this.numLabels = m.labelVocab.length;
@@ -1236,15 +1241,18 @@ public final class BiaffineDependencyModel {
       }
       this.maxKernelSize = mk;
 
-      this.rawToken = new float[m.rawInputDim];
-      this.projToken = new float[m.inputProjDim];
       int maxCharsBuf = MAX_WORD_CHARS + 2 + mk;
       this.charIds = new int[maxCharsBuf];
       this.charSeq = new float[maxCharsBuf * m.charEmbDim];
-      this.convOut = new float[Math.max(1, m.charNumFilters)];
       this.gruPrevH = new float[m.gruHidden];
-      this.gruGi = new float[3 * m.gruHidden];
-      this.gruGh = new float[3 * m.gruHidden];
+      this.gruGh = new float[gruGateDim];
+      int maxMatRows = Math.max(
+          Math.max(m.charNumFilters, m.inputProjDim),
+          Math.max(gruGateDim, maxMlpDim));
+      this.b0 = new float[maxMatRows];
+      this.b1 = new float[maxMatRows];
+      this.b2 = new float[maxMatRows];
+      this.b3 = new float[maxMatRows];
       this.tmpArc = new float[arcDim1];
       this.uRel = new float[relDim1];
       this.vRel = new float[relDim1];
@@ -1258,8 +1266,11 @@ public final class BiaffineDependencyModel {
       }
       int cap = Math.max(needed, Math.max(64, seqCap * 2));
       this.seqCap = cap;
+      this.rawTokens = new float[cap * rawInputDim];
       this.layerIn = new float[cap * maxLayerDim];
       this.layerOut = new float[cap * maxLayerDim];
+      this.gruGiAll = new float[cap * gruGateDim];
+      this.mlpTmp = new float[cap * maxMlpDim];
       this.arcDep = new float[cap * arcDim1];
       this.arcHead = new float[cap * arcDim1];
       this.relDep = new float[cap * relDim1];
