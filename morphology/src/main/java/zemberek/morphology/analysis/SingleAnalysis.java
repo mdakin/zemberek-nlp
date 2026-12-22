@@ -390,7 +390,7 @@ public class SingleAnalysis {
    * @param stem new stem
    * @return new SingleAnalysis object with given DictionaryItem and stem.
    */
-  SingleAnalysis copyFor(DictionaryItem item, String stem) {
+  public SingleAnalysis copyFor(DictionaryItem item, String stem) {
     // copy morpheme-surface list.
     List<MorphemeData> data = new ArrayList<>(morphemeDataList);
     // replace the stem surface. it is in the first morpheme.
