@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import zemberek.core.logging.Log;
 import zemberek.core.text.TextUtil;
@@ -46,6 +47,8 @@ public class TurkishMorphology {
   private boolean useUnidentifiedTokenAnalyzer;
   private boolean useCache;
   private boolean ignoreDiacriticsInAnalysis;
+  private final Function<String, WordAnalysis> stringAnalyzer = this::analyzeWithoutCache;
+  private final Function<Token, WordAnalysis> tokenAnalyzer = this::analyzeWithoutCache;
 
   private TurkishMorphology(Builder builder) {
 
@@ -116,15 +119,11 @@ public class TurkishMorphology {
   }
 
   public WordAnalysis analyze(String word) {
-    return useCache ? analyzeWithCache(word) : analyzeWithoutCache(word);
+    return useCache ? cache.getAnalysis(word, stringAnalyzer) : analyzeWithoutCache(word);
   }
 
   public WordAnalysis analyze(Token token) {
-    return useCache ? cache.getAnalysis(token, this::analyzeWithoutCache) : analyzeWithoutCache(token);
-  }
-
-  private WordAnalysis analyzeWithCache(String word) {
-    return cache.getAnalysis(word, this::analyzeWithoutCache);
+    return useCache ? cache.getAnalysis(token, tokenAnalyzer) : analyzeWithoutCache(token);
   }
 
   public void invalidateCache() {

@@ -97,16 +97,30 @@ public class AnalysisCache {
     if (cacheDisabled) {
       return analysisProvider.apply(input);
     }
-    return cache.get(input, k -> analysisProvider.apply(input));
+    WordAnalysis cached = cache.getIfPresent(input);
+    return cached != null ? cached : computeAndCache(input, input, analysisProvider);
   }
 
   public WordAnalysis getAnalysis(Token input, Function<Token, WordAnalysis> analysisProvider) {
     if (cacheDisabled) {
       return analysisProvider.apply(input);
     }
-    return cache.get(
-        new TokenKey(input.getType(), input.getText()),
-        k -> analysisProvider.apply(input));
+    TokenKey key = new TokenKey(input.getType(), input.getText());
+    WordAnalysis cached = cache.getIfPresent(key);
+    return cached != null ? cached : computeAndCache(key, input, analysisProvider);
+  }
+
+  // putIfAbsent avoids lambda allocation and double-counting misses in cache.stats() while converging concurrent misses.
+  private <T> WordAnalysis computeAndCache(
+      Object key, T input, Function<T, WordAnalysis> analysisProvider) {
+    WordAnalysis computed = analysisProvider.apply(input);
+    if (computed != null) {
+      WordAnalysis existing = cache.asMap().putIfAbsent(key, computed);
+      if (existing != null) {
+        return existing;
+      }
+    }
+    return computed;
   }
 
   @Override
