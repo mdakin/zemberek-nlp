@@ -1,0 +1,120 @@
+package zemberek.morphology.analysis.mwe;
+
+import java.util.List;
+import org.junit.Assert;
+import org.junit.BeforeClass;
+import org.junit.Test;
+import zemberek.morphology.TurkishMorphology;
+import zemberek.morphology.morphotactics.TurkishMorphotactics;
+
+public class VerbalMweTest {
+
+  private static TurkishMorphology spanMorphology;
+  private static TurkishMorphology mergeMorphology;
+
+  @BeforeClass
+  public static void setUp() {
+    spanMorphology = TurkishMorphology.builder()
+        .useDefaultLexicon()
+        .enableMultiWordExpressions()
+        .build();
+    mergeMorphology = TurkishMorphology.builder()
+        .useDefaultLexicon()
+        .enableMultiWordExpressions(MweMode.MERGE)
+        .build();
+  }
+
+  @Test
+  public void defaultVerbalMweLexiconLoadsCleanly() {
+    Assert.assertTrue(VerbalMweLexicon.getDefault().size() >= 40);
+    Assert.assertNotNull(spanMorphology.getVerbalMweAnalyzer());
+  }
+
+  @Test
+  public void causativeVoicePreservesCanonicalRootAndStaysUnmerged() {
+    var caus = spanMorphology.analyzeAndDisambiguate("Saçına fön çektirdi.");
+    Assert.assertEquals(4, caus.size());
+    Assert.assertEquals(1, caus.getMweSpans().size());
+    MweSpan fon = caus.getMweSpans().getFirst();
+    Assert.assertEquals(MweType.LVC, fon.type());
+    Assert.assertEquals("fön çekmek", fon.lemma());
+    Assert.assertArrayEquals(new int[]{1, 2}, fon.tokenIndices());
+    Assert.assertEquals(2, fon.headTokenIndex());
+    Assert.assertEquals(List.of(TurkishMorphotactics.caus), fon.voiceDerivations());
+
+    // Layer-2 verbal MWEs never merge into single tokens even when Layer 1 uses MweMode.MERGE.
+    var causMerge = mergeMorphology.analyzeAndDisambiguate("Saçına fön çektirdi.");
+    Assert.assertEquals(4, causMerge.size());
+    Assert.assertEquals(fon, causMerge.getMweSpans().getFirst());
+  }
+
+  @Test
+  public void discontinuousFocusCliticAndPossFlexDifferentialMarking() {
+    var disc = spanMorphology.analyzeAndDisambiguate("Bize yardım bile etmedi.");
+    Assert.assertEquals(1, disc.getMweSpans().size());
+    MweSpan yardim = disc.getMweSpans().getFirst();
+    Assert.assertEquals("yardım etmek", yardim.lemma());
+    Assert.assertArrayEquals(new int[]{1, 3}, yardim.tokenIndices());
+    Assert.assertFalse(yardim.isContiguous());
+
+    var possFlex = spanMorphology.analyzeAndDisambiguate("Bu durum dikkatimi çekti.");
+    Assert.assertEquals(1, possFlex.getMweSpans().size());
+    Assert.assertEquals("dikkat çekmek", possFlex.getMweSpans().getFirst().lemma());
+    Assert.assertTrue(possFlex.bestAnalysis().get(2).containsMorpheme(TurkishMorphotactics.p1sg));
+    Assert.assertTrue(possFlex.bestAnalysis().get(2).containsMorpheme(TurkishMorphotactics.acc));
+
+    var bareFlex = spanMorphology.analyzeAndDisambiguate("Bu durum dikkat çekti.");
+    Assert.assertEquals(1, bareFlex.getMweSpans().size());
+    Assert.assertEquals("dikkat çekmek", bareFlex.getMweSpans().getFirst().lemma());
+  }
+
+  @Test
+  public void nestedCompoundPreverbPassiveAndDiscontinuousVid() {
+    // Nested outer LVC + inner COMPOUND ordered per PARSEME convention (outer id=1, inner id=2).
+    var nested = spanMorphology.analyzeAndDisambiguate("Bu konu göz önünde bulundurulmalıdır.");
+    Assert.assertEquals(2, nested.getMweSpans().size());
+    MweSpan outerLvc = nested.getMweSpans().get(0);
+    MweSpan innerComp = nested.getMweSpans().get(1);
+    Assert.assertEquals(MweType.LVC, outerLvc.type());
+    Assert.assertEquals("göz önünde bulundurmak", outerLvc.lemma());
+    Assert.assertArrayEquals(new int[]{2, 3, 4}, outerLvc.tokenIndices());
+    Assert.assertEquals(List.of(TurkishMorphotactics.pass), outerLvc.voiceDerivations());
+    Assert.assertEquals(MweType.COMPOUND, innerComp.type());
+    Assert.assertEquals("göz önü", innerComp.lemma());
+    Assert.assertArrayEquals(new int[]{2, 3}, innerComp.tokenIndices());
+
+    // Lexicalized passive verb entry ("alınmak" in master-dictionary.dict -> base "dikkate almak" + [Pass]).
+    var lexPass = spanMorphology.analyzeAndDisambiguate("Bu öneri dikkate alındı.");
+    Assert.assertEquals(1, lexPass.getMweSpans().size());
+    Assert.assertEquals("dikkate almak", lexPass.getMweSpans().getFirst().lemma());
+    Assert.assertEquals(
+        List.of(TurkishMorphotactics.pass), lexPass.getMweSpans().getFirst().voiceDerivations());
+
+    // Multi-argument discontinuous VID ("Ok bir kere yaydan çıkmıştı.").
+    var vidSent = spanMorphology.analyzeAndDisambiguate("Ok bir kere yaydan çıkmıştı.");
+    Assert.assertEquals(2, vidSent.getMweSpans().size());
+    MweSpan vid = vidSent.getMweSpans().get(0);
+    MweSpan birKere = vidSent.getMweSpans().get(1);
+    Assert.assertEquals(MweType.VID, vid.type());
+    Assert.assertEquals("ok yaydan çıkmak", vid.lemma());
+    Assert.assertArrayEquals(new int[]{0, 3, 4}, vid.tokenIndices());
+    Assert.assertEquals(MweType.FIXED, birKere.type());
+    Assert.assertEquals("bir kere", birKere.lemma());
+    Assert.assertArrayEquals(new int[]{1, 2}, birKere.tokenIndices());
+  }
+
+  @Test
+  public void verbalMweLayerCanBeDisabledIndependentlyInMweConfig() {
+    var layer1Only = TurkishMorphology.builder()
+        .useDefaultLexicon()
+        .enableMultiWordExpressions(MweConfig.builder().enableVerbalMwes(false).build())
+        .build();
+
+    Assert.assertNull(layer1Only.getVerbalMweAnalyzer());
+    Assert.assertTrue(
+        layer1Only.analyzeAndDisambiguate("Saçına fön çektirdi.").getMweSpans().isEmpty());
+    Assert.assertEquals(
+        1,
+        layer1Only.analyzeAndDisambiguate("Hafta sonlarında gezeriz.").getMweSpans().size());
+  }
+}
