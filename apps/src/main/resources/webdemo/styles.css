@@ -849,7 +849,8 @@ code {
   }
 }
 
-.morph-fmt-option input[type="checkbox"] {
+.morph-fmt-option input[type="checkbox"],
+.morph-fmt-option input[type="radio"] {
   accent-color: var(--accent);
   inline-size: 1.05em;
   aspect-ratio: 1;
@@ -857,7 +858,8 @@ code {
   cursor: pointer;
 }
 
-.morph-fmt-option input[type="checkbox"]:focus-visible {
+.morph-fmt-option input[type="checkbox"]:focus-visible,
+.morph-fmt-option input[type="radio"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -907,6 +909,160 @@ code {
 
 .morph-card.is-unknown {
   border-left: 3px solid var(--amber);
+}
+
+.morph-card.has-mwe {
+  border-left: 3px solid var(--violet);
+}
+
+.morph-card.mwe-focus-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ==================== Multi-Word Expression (MWE) Controls & Inspector ==================== */
+.morph-mwe-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.morph-mwe-modes,
+.morph-mwe-layers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.morph-mwe-layers.is-disabled,
+.morph-fmt-option.is-disabled {
+  opacity: 0.52;
+}
+
+.morph-fmt-option.is-disabled label,
+.morph-fmt-option.is-disabled input {
+  cursor: not-allowed;
+}
+
+.morph-mwe-panel {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.morph-mwe-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.mwe-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.mwe-type-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.mwe-cat-compound { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.mwe-cat-fixed    { background: var(--amber-soft);  color: var(--amber);  border-color: color-mix(in srgb, var(--amber) 32%, transparent); }
+.mwe-cat-redup    { background: var(--violet-soft); color: var(--violet); border-color: color-mix(in srgb, var(--violet) 32%, transparent); }
+.mwe-cat-proper   { background: var(--green-soft);  color: var(--green);  border-color: color-mix(in srgb, var(--green) 32%, transparent); }
+.mwe-cat-lvc      { background: var(--green-soft);  color: var(--green);  border-color: color-mix(in srgb, var(--green) 40%, transparent); }
+.mwe-cat-vid      { background: var(--red-soft);    color: var(--red);    border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+
+.morph-mwe-annotated {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.mwe-sent-line {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  line-height: 2;
+  font-size: 14.5px;
+}
+
+.mwe-sent-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-faint);
+  margin-right: 4px;
+}
+
+.mwe-tok-chip {
+  font: inherit;
+  font-weight: 600;
+  padding: 1px 7px;
+  margin: 0 1px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mwe-tok-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mwe-sup-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  margin-left: 3px;
+}
+
+.morph-mwe-table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.morph-mwe-table-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mwe-span-table th[scope="row"] {
+  text-align: left;
+  font-weight: 700;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mwe-span-row {
+  cursor: pointer;
+}
+
+.mwe-span-row:hover {
+  background: var(--surface-subtle);
+}
+
+.mwe-lemma-code {
+  font-weight: 600;
 }
 
 .morph-head {
@@ -1544,5 +1700,60 @@ code {
   color: var(--text-muted);
   border: 1px solid var(--border);
 }
+
+/* Pretty JSON blocks inside Morphology Word Cards & Exports */
+.morph-single-block {
+  margin-block-start: 8px;
+}
+
+.morph-json-pre {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.8px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-x: auto;
+  max-block-size: 260px;
+}
+
+.morph-json-alts {
+  margin-block-start: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.morph-json-alts > summary {
+  cursor: pointer;
+  user-select: none;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-block: 2px;
+}
+
+.morph-json-alts > summary:hover {
+  color: var(--accent);
+}
+
+.morph-json-alts-list {
+  display: grid;
+  gap: 6px;
+  margin-block-start: 6px;
+}
+
+.morph-json-alt-pre {
+  opacity: 0.92;
+}
+
+.json-key  { color: var(--accent); font-weight: 600; }
+.json-str  { color: var(--green); }
+.json-num  { color: var(--amber); }
+.json-bool { color: var(--violet); font-weight: 600; }
+.json-null { color: var(--text-faint); font-style: italic; }
 
 

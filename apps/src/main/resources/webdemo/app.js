@@ -69,6 +69,18 @@
 
   const MORPH_PRESETS = [
     {
+      label: "MWE: LVC, Voice & Nested",
+      text: "Saçına fön çektirdi; bu öneri göz önünde bulundurulmalıdır ama bize yardım bile etmedi."
+    },
+    {
+      label: "MWE: Compounds & Redup",
+      text: "Hafta sonlarında abur cuburlardan uzak durup kitap mitaplar okuduk."
+    },
+    {
+      label: "MWE: Discontinuous Idioms & Proper",
+      text: "Ok bir kere yaydan çıkmıştı; Runge-Kutta'nın yanı sıra Monte Carlo da dikkate alındı."
+    },
+    {
       label: "Ambiguous & Clitics",
       text: "Yarın ben de geleceğim ama saat 7'de orada olur musun bilmiyorum."
     },
@@ -96,8 +108,10 @@
 
   const CORE_MORPH_FORMAT_IDS = [
     "zemberek",
+    "json",
     "oflazer_metu",
     "conllu_boun",
+    "parseme_cupt",
     "apertium",
     "unimorph"
   ];
@@ -236,6 +250,7 @@
   const morphResults = document.getElementById("morphResults");
   const morphLatencyBadge = document.getElementById("morphLatencyBadge");
   const morphStatsBadge = document.getElementById("morphStatsBadge");
+  const morphMweBadge = document.getElementById("morphMweBadge");
   const morphToDepBtn = document.getElementById("morphToDepBtn");
   const clearMorphBtn = document.getElementById("clearMorphBtn");
   const copyMorphBtn = document.getElementById("copyMorphBtn");
@@ -249,6 +264,17 @@
   const morphShowExportToggle = document.getElementById("morphShowExportToggle");
   const morphExportSection = document.getElementById("morphExportSection");
   const morphExportBlocks = document.getElementById("morphExportBlocks");
+  const morphMweModeRadios = Array.from(document.querySelectorAll('input[name="morphMweMode"]'));
+  const morphMweLayerGroup = document.getElementById("morphMweLayerGroup");
+  const morphMweVerbalToggle = document.getElementById("morphMweVerbalToggle");
+  const morphMweMRedupToggle = document.getElementById("morphMweMRedupToggle");
+  const morphMweProperToggle = document.getElementById("morphMweProperToggle");
+  const morphMwePersonToggle = document.getElementById("morphMwePersonToggle");
+  const morphMwePanel = document.getElementById("morphMwePanel");
+  const morphMweSummaryNote = document.getElementById("morphMweSummaryNote");
+  const morphMweAnnotated = document.getElementById("morphMweAnnotated");
+  const morphMweTableRegion = document.getElementById("morphMweTableRegion");
+  const morphMweTableBody = document.getElementById("morphMweTableBody");
   const depPresetButtons = document.getElementById("depPresetButtons");
   const depInput = document.getElementById("depInput");
   const depLatencyBadge = document.getElementById("depLatencyBadge");
@@ -1086,6 +1112,87 @@
 
   // ==================== TAB 3: MORPHOLOGY ====================
   const MORPH_FORMATS_STORAGE_KEY = "zemberek_demo_morph_formats";
+  const MORPH_MWE_STORAGE_KEY = "zemberek_demo_morph_mwe";
+
+  function getMorphMweSettings() {
+    const activeRadio = morphMweModeRadios.find((r) => r.checked);
+    const mweMode = activeRadio ? activeRadio.value : "span";
+    return {
+      mweMode,
+      enableVerbalMwes: Boolean(morphMweVerbalToggle && morphMweVerbalToggle.checked),
+      enableProductiveMRedup: Boolean(morphMweMRedupToggle && morphMweMRedupToggle.checked),
+      includeProperGazetteer: Boolean(morphMweProperToggle && morphMweProperToggle.checked),
+      includePersonGazetteer: Boolean(morphMwePersonToggle && morphMwePersonToggle.checked)
+    };
+  }
+
+  function syncMorphMweControlVisuals(persist = false) {
+    const settings = getMorphMweSettings();
+    const isOff = settings.mweMode === "off";
+    morphMweModeRadios.forEach((r) => {
+      const opt = r.closest(".morph-fmt-option");
+      if (opt) opt.classList.toggle("is-checked", r.checked);
+    });
+    [morphMweVerbalToggle, morphMweMRedupToggle, morphMweProperToggle, morphMwePersonToggle].forEach((cb) => {
+      if (!cb) return;
+      cb.disabled = isOff;
+      const opt = cb.closest(".morph-fmt-option");
+      if (opt) {
+        opt.classList.toggle("is-checked", cb.checked && !isOff);
+        opt.classList.toggle("is-disabled", isOff);
+      }
+    });
+    if (morphMweLayerGroup) {
+      morphMweLayerGroup.classList.toggle("is-disabled", isOff);
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(MORPH_MWE_STORAGE_KEY, JSON.stringify(settings));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  function loadSavedMorphMweSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(MORPH_MWE_STORAGE_KEY) || "null");
+      if (saved && typeof saved === "object") {
+        const mode = ["span", "merge", "off"].includes(saved.mweMode) ? saved.mweMode : "span";
+        morphMweModeRadios.forEach((r) => {
+          r.checked = r.value === mode;
+        });
+        if (typeof saved.enableVerbalMwes === "boolean" && morphMweVerbalToggle) {
+          morphMweVerbalToggle.checked = saved.enableVerbalMwes;
+        }
+        if (typeof saved.enableProductiveMRedup === "boolean" && morphMweMRedupToggle) {
+          morphMweMRedupToggle.checked = saved.enableProductiveMRedup;
+        }
+        if (typeof saved.includeProperGazetteer === "boolean" && morphMweProperToggle) {
+          morphMweProperToggle.checked = saved.includeProperGazetteer;
+        }
+        if (typeof saved.includePersonGazetteer === "boolean" && morphMwePersonToggle) {
+          morphMwePersonToggle.checked = saved.includePersonGazetteer;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    syncMorphMweControlVisuals(false);
+  }
+
+  function classifyMweCategory(typeStr) {
+    switch (String(typeStr || "")) {
+      case "Compound": return "compound";
+      case "Fixed": return "fixed";
+      case "Redup":
+      case "MRedup": return "redup";
+      case "Proper": return "proper";
+      case "LVC": return "lvc";
+      case "VID": return "vid";
+      default: return "compound";
+    }
+  }
 
   function loadSavedMorphFormats() {
     try {
@@ -1184,6 +1291,42 @@
     runMorphology();
   }
 
+  const JSON_HIGHLIGHT_RE =
+    /("(\\u[0-9a-fA-F]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
+
+  function highlightJsonHtml(raw) {
+    const src = String(raw ?? "");
+    let out = "";
+    let last = 0;
+    src.replace(JSON_HIGHLIGHT_RE, (match, _tok, _inner, colonSuffix, _kw, offset) => {
+      if (offset > last) {
+        out += escapeHtml(src.slice(last, offset));
+      }
+      if (colonSuffix) {
+        const keyPart = match.slice(0, match.length - colonSuffix.length);
+        out += `<span class="json-key">${escapeHtml(keyPart)}</span>${escapeHtml(colonSuffix)}`;
+      } else if (match.startsWith('"')) {
+        out += `<span class="json-str">${escapeHtml(match)}</span>`;
+      } else if (match === "true" || match === "false") {
+        out += `<span class="json-bool">${match}</span>`;
+      } else if (match === "null") {
+        out += `<span class="json-null">null</span>`;
+      } else {
+        out += `<span class="json-num">${escapeHtml(match)}</span>`;
+      }
+      last = offset + match.length;
+      return match;
+    });
+    if (last < src.length) {
+      out += escapeHtml(src.slice(last));
+    }
+    return out;
+  }
+
+  function isMultilineJsonEntry(fmtId, text) {
+    return fmtId === "json" || String(text ?? "").includes("\n");
+  }
+
   function renderFormattedParseHtml(formatted) {
     const s = String(formatted ?? "");
     if (!s.includes("\t")) return escapeHtml(s);
@@ -1204,24 +1347,60 @@
   async function runMorphology() {
     const text = morphInput.value.trim();
     const formats = getSelectedMorphFormats();
+    const mweSettings = getMorphMweSettings();
     if (!text) {
       state.lastMorphResponse = null;
       morphResults.innerHTML = `<div class="io-meta" style="padding: 8px 4px;">Type a Turkish sentence above to analyze and disambiguate across selected formats.</div>`;
       morphLatencyBadge.textContent = "0.00 ms";
       morphStatsBadge.textContent = "0 tokens";
+      if (morphMweBadge) morphMweBadge.classList.add("hidden");
+      if (morphMwePanel) morphMwePanel.classList.add("hidden");
       morphExportSection.classList.add("hidden");
       morphExportBlocks.innerHTML = "";
       return;
     }
-    const data = await postJsonWithAbort("morph", "/api/morphology", { text, formats });
+    const data = await postJsonWithAbort("morph", "/api/morphology", {
+      text,
+      formats,
+      ...mweSettings
+    });
     if (!data) return;
     state.lastMorphResponse = data;
     renderMorphologyResponse(data);
   }
 
-  function renderAltsHtml(alts, showAlts) {
+  function renderAltsHtml(alts, showAlts, fmtId = "") {
     if (!showAlts || !alts || alts.length === 0) return "";
+    if (isMultilineJsonEntry(fmtId, alts[0])) {
+      const label =
+        alts.length === 1
+          ? "1 competing JSON parse"
+          : `${alts.length} competing JSON parses`;
+      return `
+        <details class="morph-json-alts">
+          <summary>${label}</summary>
+          <div class="morph-json-alts-list">
+            ${alts
+              .map(
+                (a) =>
+                  `<pre class="morph-json-pre morph-json-alt-pre">${highlightJsonHtml(a)}</pre>`
+              )
+              .join("")}
+          </div>
+        </details>`;
+    }
     return `<div class="morph-alts">Other parses: ${alts.map(renderFormattedParseHtml).join("  ·  ")}</div>`;
+  }
+
+  function renderFormatEntryBodyHtml(entry, showAlts) {
+    if (isMultilineJsonEntry(entry.id, entry.best)) {
+      return `
+        <pre class="morph-json-pre">${highlightJsonHtml(entry.best)}</pre>
+        ${renderAltsHtml(entry.alts, showAlts, entry.id)}`;
+    }
+    return `
+      <div class="morph-best">★ ${renderFormattedParseHtml(entry.best)}</div>
+      ${renderAltsHtml(entry.alts, showAlts, entry.id)}`;
   }
 
   function renderMorphologyResponse(data) {
@@ -1235,11 +1414,24 @@
     morphStatsBadge.textContent = `${data.tokenCount ?? words.length} ${tokLabel} · ${data.ambiguousCount ?? 0} ambiguous${fmtSuffix}`;
     serverStatusPill.textContent = `Live · ${data.latencyMs.toFixed(2)} ms`;
 
+    const activeMweMode = data.mweMode || "off";
+    const mweSpans = Array.isArray(data.mweSpans) ? data.mweSpans : [];
+    if (morphMweBadge) {
+      if (activeMweMode === "off") {
+        morphMweBadge.classList.add("hidden");
+      } else {
+        morphMweBadge.textContent = `${mweSpans.length} ${mweSpans.length === 1 ? "MWE" : "MWEs"} (${activeMweMode.toUpperCase()})`;
+        morphMweBadge.classList.remove("hidden");
+      }
+    }
+
+    renderMorphMwePanel(data, activeMweMode, mweSpans);
+
     const showAlts = morphShowAltsToggle.checked;
     const multiMode = selectedCount > 1;
 
     morphResults.innerHTML = words
-      .map((w) => {
+      .map((w, wordIdx) => {
         const fmtEntries =
           Array.isArray(w.formats) && w.formats.length > 0
             ? w.formats
@@ -1252,31 +1444,46 @@
           (w.parseCount || 0) > 1
             ? `<span class="morph-ambig-badge">${w.parseCount} parses</span>`
             : "";
+        const mweTags = Array.isArray(w.mweTags) ? w.mweTags : [];
+        const mweBadgesHtml = mweTags
+          .map((t) => {
+            const cat = classifyMweCategory(t.type);
+            const voiceStr = Array.isArray(t.voice) && t.voice.length > 0 ? ` +${t.voice.join("+")}` : "";
+            const roleStr = t.head ? ` · ${t.lemma}${voiceStr}` : "";
+            return `<span class="mwe-type-pill mwe-cat-${cat}" title="MWE #${t.spanId}: ${escapeHtml(t.lemma)}">#${t.spanId}:${escapeHtml(t.type)}${escapeHtml(roleStr)}</span>`;
+          })
+          .join("");
         const unkClass = w.unknown ? " is-unknown" : "";
+        const mweClass = mweTags.length > 0 ? " has-mwe" : "";
 
-        const singleBestHtml = !multiMode
-          ? `<span class="morph-best">★ ${renderFormattedParseHtml(fmtEntries[0].best)}</span>`
-          : "";
+        const firstIsJsonBlock =
+          !multiMode && isMultilineJsonEntry(fmtEntries[0].id, fmtEntries[0].best);
+        const singleBestHtml =
+          !multiMode && !firstIsJsonBlock
+            ? `<span class="morph-best">★ ${renderFormattedParseHtml(fmtEntries[0].best)}</span>`
+            : "";
         const bodyHtml = !multiMode
-          ? renderAltsHtml(fmtEntries[0].alts, showAlts)
+          ? firstIsJsonBlock
+            ? `<div class="morph-single-block">${renderFormatEntryBodyHtml(fmtEntries[0], showAlts)}</div>`
+            : renderAltsHtml(fmtEntries[0].alts, showAlts, fmtEntries[0].id)
           : `<div class="morph-fmt-rows">${fmtEntries
               .map(
                 (f) => `
                   <div class="morph-fmt-row">
                     <div class="morph-fmt-tag" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}</div>
                     <div class="morph-fmt-body">
-                      <div class="morph-best">★ ${renderFormattedParseHtml(f.best)}</div>
-                      ${renderAltsHtml(f.alts, showAlts)}
+                      ${renderFormatEntryBodyHtml(f, showAlts)}
                     </div>
                   </div>`
               )
               .join("")}</div>`;
 
         return `
-          <div class="morph-card${unkClass}">
+          <div class="morph-card${unkClass}${mweClass}" data-word-idx="${wordIdx}">
             <div class="morph-head">
               <span class="morph-word">${escapeHtml(w.surface)}</span>
               <span class="src-badge">${escapeHtml(w.bestPos)}</span>
+              ${mweBadgesHtml}
               ${lemmaHtml}
               ${ambigHtml}
               ${singleBestHtml}
@@ -1300,7 +1507,9 @@
             </div>
             <button type="button" class="btn-ghost" aria-label="Copy ${escapeHtml(exp.label)} output">Copy</button>
           </div>
-          <pre class="morph-export-pre" tabindex="0">${escapeHtml(exp.content)}</pre>
+          <pre class="morph-export-pre" tabindex="0">${
+            exp.id === "json" ? highlightJsonHtml(exp.content) : escapeHtml(exp.content)
+          }</pre>
         `;
         bindCopyButton(card.querySelector("button"), () => exp.content);
         morphExportBlocks.appendChild(card);
@@ -1309,6 +1518,128 @@
       morphExportSection.classList.add("hidden");
       morphExportBlocks.innerHTML = "";
     }
+  }
+
+  function highlightMorphWords(globalIndices) {
+    const idxSet = new Set(globalIndices || []);
+    let firstCard = null;
+    morphResults.querySelectorAll(".morph-card").forEach((card) => {
+      const idx = Number(card.dataset.wordIdx);
+      const hit = idxSet.has(idx);
+      card.classList.toggle("mwe-focus-card", hit);
+      if (hit && !firstCard) {
+        firstCard = card;
+      }
+    });
+    if (firstCard) {
+      firstCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function renderMorphMwePanel(data, activeMweMode, mweSpans) {
+    if (!morphMwePanel) return;
+    if (activeMweMode === "off") {
+      morphMwePanel.classList.add("hidden");
+      return;
+    }
+    morphMwePanel.classList.remove("hidden");
+
+    const sents = Array.isArray(data.mweSentences) ? data.mweSentences : [];
+    if (mweSpans.length === 0) {
+      morphMweSummaryNote.textContent = `No MWEs matched in current input (${activeMweMode.toUpperCase()} mode).`;
+      morphMweAnnotated.innerHTML = "";
+      if (morphMweTableRegion) morphMweTableRegion.classList.add("hidden");
+      morphMweTableBody.innerHTML = "";
+      return;
+    }
+
+    const l1Count = mweSpans.filter((s) => !s.verbal).length;
+    const l2Count = mweSpans.length - l1Count;
+    const discCount = mweSpans.filter((s) => !s.contiguous).length;
+    morphMweSummaryNote.textContent =
+      `${mweSpans.length} ${mweSpans.length === 1 ? "expression" : "expressions"} detected ` +
+      `(Layer-1: ${l1Count}, Layer-2 Verbal: ${l2Count}${discCount > 0 ? `, Discontinuous: ${discCount}` : ""}) · Click any span to highlight tokens.`;
+
+    // Build annotated token view per sentence
+    let runningOffset = 0;
+    morphMweAnnotated.innerHTML = sents
+      .map((sent, sIdx) => {
+        const tokens = sent.tokens || [];
+        const sentSpans = sent.spans || [];
+        const spansByTok = new Map();
+        sentSpans.forEach((sp) => {
+          (sp.tokenIndices || []).forEach((ti) => {
+            if (!spansByTok.has(ti)) spansByTok.set(ti, []);
+            spansByTok.get(ti).push(sp);
+          });
+        });
+
+        const tokHtml = tokens
+          .map((tok, ti) => {
+            const globalIdx = runningOffset + ti;
+            const hits = spansByTok.get(ti) || [];
+            if (hits.length === 0) {
+              return `<span class="mwe-plain-tok">${escapeHtml(tok)}</span>`;
+            }
+            const primary = hits[0];
+            const cat = classifyMweCategory(primary.type);
+            const tagBadges = hits
+              .map((h) => `<sup class="mwe-sup-tag">#${h.id}${h.tokenIndices[0] === ti ? ":" + escapeHtml(h.type) : ""}</sup>`)
+              .join("");
+            const globalList = hits[0].globalWordIndices ? hits[0].globalWordIndices.join(",") : String(globalIdx);
+            return `<button type="button" class="mwe-tok-chip mwe-cat-${cat}" data-global-indices="${globalList}" title="${escapeHtml(hits.map((h) => `#${h.id} ${h.lemma} (${h.type})`).join(" | "))}">${escapeHtml(tok)}${tagBadges}</button>`;
+          })
+          .join(" ");
+
+        runningOffset += tokens.length;
+        const prefix = sents.length > 1 ? `<span class="mwe-sent-num">S${sIdx + 1}</span> ` : "";
+        return `<div class="mwe-sent-line">${prefix}${tokHtml}</div>`;
+      })
+      .join("");
+
+    morphMweAnnotated.querySelectorAll(".mwe-tok-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idxs = (btn.dataset.globalIndices || "")
+          .split(",")
+          .filter(Boolean)
+          .map(Number);
+        highlightMorphWords(idxs);
+      });
+    });
+
+    if (morphMweTableRegion) morphMweTableRegion.classList.remove("hidden");
+    morphMweTableBody.innerHTML = mweSpans
+      .map((sp, rowIdx) => {
+        const cat = classifyMweCategory(sp.type);
+        const sentPrefix = sents.length > 1 ? `S${sp.sentenceIndex + 1} ` : "";
+        const idxLabel = `[${(sp.tokenIndices || []).join(", ")}]`;
+        const topoBadges = [];
+        topoBadges.push(sp.verbal ? "Layer-2 Clausal" : (activeMweMode === "merge" ? "Layer-1 Merged" : "Layer-1 Span"));
+        if (!sp.contiguous) topoBadges.push("Discontinuous");
+        if (Array.isArray(sp.voiceDerivations) && sp.voiceDerivations.length > 0) {
+          topoBadges.push(`Voice: +${sp.voiceDerivations.join("+")}`);
+        }
+        const globalAttr = (sp.globalWordIndices || []).join(",");
+        return `
+          <tr class="mwe-span-row" data-row-idx="${rowIdx}" data-global-indices="${globalAttr}">
+            <th scope="row" class="mono">${sentPrefix}#${sp.id}</th>
+            <td><span class="mwe-type-pill mwe-cat-${cat}">${escapeHtml(sp.type)}</span></td>
+            <td><code class="mwe-lemma-code">${escapeHtml(sp.lemma)}</code></td>
+            <td><strong>${escapeHtml(sp.surface)}</strong> <span class="io-meta">${idxLabel}</span></td>
+            <td>${topoBadges.map((b) => `<span class="src-badge">${escapeHtml(b)}</span>`).join(" ")}</td>
+          </tr>`;
+      })
+      .join("");
+
+    morphMweTableBody.querySelectorAll(".mwe-span-row").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const idxs = (tr.dataset.globalIndices || "")
+          .split(",")
+          .filter(Boolean)
+          .map(Number);
+        highlightMorphWords(idxs);
+      });
+    });
   }
 
   // ==================== TAB 4: DEPENDENCY TREE ====================
@@ -2099,8 +2430,22 @@
   );
 
   // Morphology & Tokenizer Event Listeners
+  loadSavedMorphMweSettings();
   renderMorphFormatCheckboxes();
   morphInput.addEventListener("input", runMorphology);
+  morphMweModeRadios.forEach((r) => {
+    r.addEventListener("change", () => {
+      syncMorphMweControlVisuals(true);
+      runMorphology();
+    });
+  });
+  [morphMweVerbalToggle, morphMweMRedupToggle, morphMweProperToggle, morphMwePersonToggle].forEach((cb) => {
+    if (!cb) return;
+    cb.addEventListener("change", () => {
+      syncMorphMweControlVisuals(true);
+      runMorphology();
+    });
+  });
   morphShowAltsToggle.addEventListener("change", () => {
     if (state.lastMorphResponse) renderMorphologyResponse(state.lastMorphResponse);
   });
@@ -2111,7 +2456,7 @@
     setMorphFormats(["zemberek"], "Selected Zemberek default output format.");
   });
   morphFmtCoreBtn.addEventListener("click", () => {
-    setMorphFormats(CORE_MORPH_FORMAT_IDS, "Selected 5 core morphological output formats.");
+    setMorphFormats(CORE_MORPH_FORMAT_IDS, "Selected 7 core morphological output formats.");
   });
   morphFmtAllBtn.addEventListener("click", () => {
     setMorphFormats(

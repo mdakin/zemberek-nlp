@@ -316,6 +316,7 @@
           <div class="io-actions">
             <span id="morphLatencyBadge" class="latency-pill">0.00 ms</span>
             <span id="morphStatsBadge" class="edits-pill">0 tokens</span>
+            <span id="morphMweBadge" class="circ-pill hidden">0 MWEs</span>
             <button id="morphToDepBtn" class="btn-ghost" type="button" title="Parse sentence in Dependency Tree tab">
               Deps →
             </button>
@@ -333,14 +334,52 @@
           placeholder="Type a Turkish sentence to inspect stems, lemmas, POS tags, and disambiguated vs. competing parses..."
         >Yarın ben de geleceğim ama saat 7'de orada olur musun bilmiyorum.</textarea>
 
+        <fieldset class="morph-format-fieldset morph-mwe-fieldset">
+          <legend class="morph-format-legend">Multi-Word Expressions (MWE)</legend>
+          <div class="morph-mwe-controls">
+            <div class="morph-mwe-modes" role="radiogroup" aria-label="MWE tokenization mode">
+              <div class="morph-fmt-option is-checked">
+                <input type="radio" id="morphMweSpan" name="morphMweMode" value="span" checked />
+                <label for="morphMweSpan">Span (1:1 + MweSpan)</label>
+              </div>
+              <div class="morph-fmt-option">
+                <input type="radio" id="morphMweMerge" name="morphMweMode" value="merge" />
+                <label for="morphMweMerge">Merge (Contiguous L1)</label>
+              </div>
+              <div class="morph-fmt-option">
+                <input type="radio" id="morphMweOff" name="morphMweMode" value="off" />
+                <label for="morphMweOff">Off</label>
+              </div>
+            </div>
+            <div id="morphMweLayerGroup" class="morph-mwe-layers">
+              <div class="morph-fmt-option is-checked">
+                <input type="checkbox" id="morphMweVerbalToggle" name="morphMweVerbal" checked />
+                <label for="morphMweVerbalToggle">Verbal (LVC/VID · 6.1k)</label>
+              </div>
+              <div class="morph-fmt-option is-checked">
+                <input type="checkbox" id="morphMweMRedupToggle" name="morphMweMRedup" checked />
+                <label for="morphMweMRedupToggle">Productive m-Redup</label>
+              </div>
+              <div class="morph-fmt-option">
+                <input type="checkbox" id="morphMweProperToggle" name="morphMweProper" />
+                <label for="morphMweProperToggle">Proper Gazetteer (8.8k)</label>
+              </div>
+              <div class="morph-fmt-option">
+                <input type="checkbox" id="morphMwePersonToggle" name="morphMwePerson" />
+                <label for="morphMwePersonToggle">Person Names (11.2k)</label>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
         <fieldset class="morph-format-fieldset">
           <legend class="morph-format-legend">Output Formats (select one or multiple)</legend>
           <div class="morph-format-header-actions">
             <span id="morphFormatCountNote" class="io-meta">1 format active</span>
             <div class="morph-format-presets">
               <button id="morphFmtDefaultBtn" class="btn-ghost" type="button">Zemberek Only</button>
-              <button id="morphFmtCoreBtn" class="btn-ghost" type="button">Core Standards (5)</button>
-              <button id="morphFmtAllBtn" class="btn-ghost" type="button">All Formats (12)</button>
+              <button id="morphFmtCoreBtn" class="btn-ghost" type="button">Core Standards (7)</button>
+              <button id="morphFmtAllBtn" class="btn-ghost" type="button">All Formats (15)</button>
             </div>
           </div>
           <div id="morphFormatChips" class="morph-format-grid"></div>
@@ -357,6 +396,39 @@
               <input type="checkbox" id="morphShowExportToggle" name="morphShowExport" checked />
               <label for="morphShowExportToggle">Show sentence-level export blocks</label>
             </div>
+          </div>
+        </div>
+
+        <div id="morphMwePanel" class="morph-mwe-panel hidden">
+          <div class="morph-mwe-panel-header">
+            <div>
+              <h4 class="panel-title" style="font-size: 13.5px;">Detected Multi-Word Expressions (MWE Spans)</h4>
+              <p id="morphMweSummaryNote" class="panel-subtitle">Click any MWE span to highlight its tokens below.</p>
+            </div>
+            <div class="mwe-legend">
+              <span class="mwe-type-pill mwe-cat-compound">Compound</span>
+              <span class="mwe-type-pill mwe-cat-fixed">Fixed</span>
+              <span class="mwe-type-pill mwe-cat-redup">Redup / m-Redup</span>
+              <span class="mwe-type-pill mwe-cat-proper">Proper</span>
+              <span class="mwe-type-pill mwe-cat-lvc">LVC</span>
+              <span class="mwe-type-pill mwe-cat-vid">VID</span>
+            </div>
+          </div>
+          <div id="morphMweAnnotated" class="morph-mwe-annotated"></div>
+          <div id="morphMweTableRegion" tabindex="0" role="region" aria-labelledby="morphMweTableCaption" class="table-wrapper morph-mwe-table-wrap">
+            <table class="cand-table mwe-span-table">
+              <caption id="morphMweTableCaption" class="visually-hidden">Detected Multi-Word Expression spans</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Canonical Lemma</th>
+                  <th scope="col">Matched Surface &amp; Tokens</th>
+                  <th scope="col">Topology / Voice</th>
+                </tr>
+              </thead>
+              <tbody id="morphMweTableBody"></tbody>
+            </table>
           </div>
         </div>
 
