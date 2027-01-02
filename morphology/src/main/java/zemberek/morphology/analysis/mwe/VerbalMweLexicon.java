@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -152,10 +153,12 @@ public final class VerbalMweLexicon {
   }
 
   public static final class Builder {
-    private final List<Entry> entries = new ArrayList<>();
+    private final Map<String, Entry> entries = new LinkedHashMap<>();
 
     public Builder addDefault() {
-      entries.addAll(getDefault().entries);
+      for (var entry : getDefault().entries) {
+        putIfAbsent(entry);
+      }
       return this;
     }
 
@@ -178,19 +181,24 @@ public final class VerbalMweLexicon {
         }
         var line = raw.trim();
         if (!line.isEmpty() && !line.startsWith("##")) {
-          entries.add(parseLine(line));
+          putIfAbsent(parseLine(line));
         }
       }
       return this;
     }
 
     public Builder addEntry(Entry entry) {
-      entries.add(Objects.requireNonNull(entry, "entry"));
+      putIfAbsent(Objects.requireNonNull(entry, "entry"));
       return this;
     }
 
+    private void putIfAbsent(Entry entry) {
+      var key = MultiWordExpressionLexicon.normalizeToken(entry.lemma(), Turkish.LOCALE);
+      entries.putIfAbsent(key, entry);
+    }
+
     public VerbalMweLexicon build() {
-      return new VerbalMweLexicon(entries);
+      return new VerbalMweLexicon(List.copyOf(entries.values()));
     }
   }
 

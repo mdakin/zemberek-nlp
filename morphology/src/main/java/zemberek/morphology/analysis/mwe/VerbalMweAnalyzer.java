@@ -185,7 +185,7 @@ public final class VerbalMweAnalyzer {
     var itemRoot = MultiWordExpressionLexicon.normalizeToken(best.getDictionaryItem().root, Turkish.LOCALE);
     var stemNorm = MultiWordExpressionLexicon.normalizeToken(best.getStem(), Turkish.LOCALE);
     return (itemRoot.equals(expectedCombinedStem) || stemNorm.equals(expectedCombinedStem))
-        && matchesCaseAndPoss(finalSlot, best);
+        && matchesCaseAndPoss(finalSlot, best.getGroup(0));
   }
 
   private static boolean matchesSlot(ComplementSlot slot, SentenceWordAnalysis swa) {
@@ -202,27 +202,58 @@ public final class VerbalMweAnalyzer {
   }
 
   private static boolean matchesSlotAnalysis(ComplementSlot slot, SingleAnalysis analysis) {
-    if (analysis.isUnknown() || analysis.groupCount() > 1) {
+    if (analysis.isUnknown()) {
       return false;
     }
     var item = analysis.getDictionaryItem();
     if (item.primaryPos == PrimaryPos.Verb || item.primaryPos == PrimaryPos.Punctuation) {
       return false;
     }
-    var normLemma = MultiWordExpressionLexicon.normalizeToken(item.lemma, Turkish.LOCALE);
-    var normRoot = MultiWordExpressionLexicon.normalizeToken(item.root, Turkish.LOCALE);
-    var surfaceNorm = MultiWordExpressionLexicon.normalizeToken(analysis.surfaceForm(), Turkish.LOCALE);
-    boolean lemmaMatch = normLemma.equals(slot.normalizedLemma())
-        || normRoot.equals(slot.normalizedLemma())
-        || (slot.requiredCase() == null
-            && slot.possConstraint() == PossConstraint.NONE
-            && surfaceNorm.equals(slot.normalizedLemma()));
-    return lemmaMatch && matchesCaseAndPoss(slot, analysis);
+    boolean bareSlot =
+        slot.requiredCase() == null && slot.possConstraint() == PossConstraint.NONE;
+    var surfaceNorm =
+        MultiWordExpressionLexicon.normalizeToken(analysis.surfaceForm(), Turkish.LOCALE);
+
+    if (analysis.groupCount() == 1) {
+      var normLemma = MultiWordExpressionLexicon.normalizeToken(item.lemma, Turkish.LOCALE);
+      var normRoot = MultiWordExpressionLexicon.normalizeToken(item.root, Turkish.LOCALE);
+      boolean lemmaMatch = normLemma.equals(slot.normalizedLemma())
+          || normRoot.equals(slot.normalizedLemma())
+          || (bareSlot && surfaceNorm.equals(slot.normalizedLemma()));
+      return lemmaMatch && matchesCaseAndPoss(slot, analysis.getGroup(0));
+    }
+
+    // Derived nominal/adjectival complements ("ev sahipliği" -> sahip+Ness, "ciddiye" -> ciddi+Zero->Noun,
+    // "etkisiz" -> etki+Without) match when no earlier group carried case/possessive inflection and the
+    // final derivational stem equals slot.normalizedLemma().
+    var finalPos = analysis.getPos();
+    if (finalPos == PrimaryPos.Verb || finalPos == PrimaryPos.Punctuation
+        || hasCaseOrPossInEarlierGroups(analysis)) {
+      return false;
+    }
+    var lemmas = analysis.getLemmas();
+    var derivedLemma = lemmas.isEmpty()
+        ? ""
+        : MultiWordExpressionLexicon.normalizeToken(lemmas.getLast(), Turkish.LOCALE);
+    boolean derivedMatch = derivedLemma.equals(slot.normalizedLemma())
+        || (bareSlot && surfaceNorm.equals(slot.normalizedLemma()));
+    return derivedMatch && matchesCaseAndPoss(slot, analysis.getLastGroup());
   }
 
-  private static boolean matchesCaseAndPoss(ComplementSlot slot, SingleAnalysis analysis) {
-    Morpheme actualCase = extractFirstGroupMorpheme(analysis, CASE_MORPHEMES);
-    Morpheme actualPoss = extractFirstGroupMorpheme(analysis, POSS_MORPHEMES);
+  private static boolean hasCaseOrPossInEarlierGroups(SingleAnalysis analysis) {
+    for (int g = 0, last = analysis.groupCount() - 1; g < last; g++) {
+      for (MorphemeData md : analysis.getGroup(g).getMorphemes()) {
+        if (CASE_MORPHEMES.contains(md.morpheme) || POSS_MORPHEMES.contains(md.morpheme)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean matchesCaseAndPoss(ComplementSlot slot, MorphemeGroup group) {
+    Morpheme actualCase = extractGroupMorpheme(group, CASE_MORPHEMES);
+    Morpheme actualPoss = extractGroupMorpheme(group, POSS_MORPHEMES);
 
     boolean possOk = switch (slot.possConstraint()) {
       case NONE -> actualPoss == null;
@@ -239,9 +270,9 @@ public final class VerbalMweAnalyzer {
     return actualCase == slot.requiredCase();
   }
 
-  private static Morpheme extractFirstGroupMorpheme(SingleAnalysis analysis, Set<Morpheme> target) {
+  private static Morpheme extractGroupMorpheme(MorphemeGroup group, Set<Morpheme> target) {
     Morpheme found = null;
-    for (MorphemeData md : analysis.getGroup(0).getMorphemes()) {
+    for (MorphemeData md : group.getMorphemes()) {
       if (target.contains(md.morpheme)) {
         found = md.morpheme;
       }

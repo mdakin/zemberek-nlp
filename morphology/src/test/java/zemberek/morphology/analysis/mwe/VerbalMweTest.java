@@ -117,4 +117,37 @@ public class VerbalMweTest {
         1,
         layer1Only.analyzeAndDisambiguate("Hafta sonlarında gezeriz.").getMweSpans().size());
   }
+
+  @Test
+  public void derivedAndZeroNominalizedComplementsMatchWithoutFalseRelatives() {
+    // "sahipliği" is derived (sahip+Ness+P3sg) with groupCount == 2.
+    var derivedNoun = spanMorphology.analyzeAndDisambiguate("Türkiye turnuvaya ev sahipliği yaptı.");
+    Assert.assertEquals(1, derivedNoun.getMweSpans().size());
+    Assert.assertEquals("ev sahipliği yapmak", derivedNoun.getMweSpans().getFirst().lemma());
+    Assert.assertArrayEquals(new int[]{2, 3, 4}, derivedNoun.getMweSpans().getFirst().tokenIndices());
+
+    // Adjective inflected via Zero->Noun ("açığa çıkmak") and -sız adjective slot ("etkisiz hale getirmek").
+    var customLex = VerbalMweLexicon.builder()
+        .addDefault()
+        .addLines(
+            "açığa çıkmak [Comp:açık; Case:Dat; Verb:çıkmak; Root:çık; Mwe:VID; PossFlex:false]",
+            "etkisiz hale getirmek [Comp:etkisiz hal; Case:Dat; Verb:getirmek; Root:getir; Mwe:LVC; PossFlex:false]")
+        .build();
+    var customMorph = TurkishMorphology.builder()
+        .useDefaultLexicon()
+        .enableMultiWordExpressions(MweConfig.builder().verbalMweLexicon(customLex).build())
+        .build();
+
+    var zeroNoun = customMorph.analyzeAndDisambiguate("Gizli belgeler açığa çıktı.");
+    Assert.assertEquals(1, zeroNoun.getMweSpans().size());
+    Assert.assertEquals("açığa çıkmak", zeroNoun.getMweSpans().getFirst().lemma());
+
+    var derivedAdj = customMorph.analyzeAndDisambiguate("Ekipler düzeneği etkisiz hale getirdi.");
+    Assert.assertEquals(1, derivedAdj.getMweSpans().size());
+    Assert.assertEquals("etkisiz hale getirmek", derivedAdj.getMweSpans().getFirst().lemma());
+
+    // Guard: Loc+ki relative ("katkıdaki") must NOT match Loc complement ("katkıda bulunmak").
+    var relGuard = customMorph.analyzeAndDisambiguate("Bu katkıdaki payı bulundu.");
+    Assert.assertTrue(relGuard.getMweSpans().isEmpty());
+  }
 }
