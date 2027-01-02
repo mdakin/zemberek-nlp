@@ -83,6 +83,15 @@ public class VerbalMweTest {
     Assert.assertEquals("göz önü", innerComp.lemma());
     Assert.assertArrayEquals(new int[]{2, 3}, innerComp.tokenIndices());
 
+    // MweMode.MERGE also matches Layer-2 verbal MWEs over an already-merged CompoundP3sg preverb.
+    var nestedMerge = mergeMorphology.analyzeAndDisambiguate("Bu konu göz önünde bulundurulmalıdır.");
+    Assert.assertEquals(5, nestedMerge.size());
+    Assert.assertEquals(2, nestedMerge.getMweSpans().size());
+    Assert.assertEquals("göz önünde bulundurmak", nestedMerge.getMweSpans().get(0).lemma());
+    Assert.assertArrayEquals(new int[]{2, 3}, nestedMerge.getMweSpans().get(0).tokenIndices());
+    Assert.assertEquals("göz önü", nestedMerge.getMweSpans().get(1).lemma());
+    Assert.assertArrayEquals(new int[]{2}, nestedMerge.getMweSpans().get(1).tokenIndices());
+
     // Lexicalized passive verb entry ("alınmak" in master-dictionary.dict -> base "dikkate almak" + [Pass]).
     var lexPass = spanMorphology.analyzeAndDisambiguate("Bu öneri dikkate alındı.");
     Assert.assertEquals(1, lexPass.getMweSpans().size());
@@ -116,5 +125,61 @@ public class VerbalMweTest {
     Assert.assertEquals(
         1,
         layer1Only.analyzeAndDisambiguate("Hafta sonlarında gezeriz.").getMweSpans().size());
+  }
+
+  @Test
+  public void derivedAndZeroNominalizedComplementsMatchWithoutFalseRelatives() {
+    // "sahipliği" is derived (sahip+Ness+P3sg) with groupCount == 2.
+    var derivedNoun = spanMorphology.analyzeAndDisambiguate("Türkiye turnuvaya ev sahipliği yaptı.");
+    Assert.assertEquals(1, derivedNoun.getMweSpans().size());
+    Assert.assertEquals("ev sahipliği yapmak", derivedNoun.getMweSpans().getFirst().lemma());
+    Assert.assertArrayEquals(new int[]{2, 3, 4}, derivedNoun.getMweSpans().getFirst().tokenIndices());
+
+    // Adjective inflected via Zero->Noun ("açığa çıkmak") and -sız adjective slot ("etkisiz hale getirmek").
+    var customLex = VerbalMweLexicon.builder()
+        .addDefault()
+        .addLines(
+            "açığa çıkmak [Comp:açık; Case:Dat; Verb:çıkmak; Root:çık; Mwe:VID; PossFlex:false]",
+            "etkisiz hale getirmek [Comp:etkisiz hal; Case:Dat; Verb:getirmek; Root:getir; Mwe:LVC; PossFlex:false]",
+            "yankı uyandırmak [Comp:yankı; Case:Nom; Verb:uyandırmak; Root:uyandır; Mwe:LVC; PossFlex:false]",
+            "ziyaret gerçekleştirmek [Comp:ziyaret; Case:Nom; Verb:gerçekleştirmek; Root:gerçekleştir; Mwe:LVC; PossFlex:false]",
+            "karara varmak [Comp:karar; Case:Dat; Verb:varmak; Root:var; Mwe:LVC; PossFlex:false]")
+        .build();
+    var customMorph = TurkishMorphology.builder()
+        .useDefaultLexicon()
+        .enableMultiWordExpressions(MweConfig.builder().verbalMweLexicon(customLex).build())
+        .build();
+
+    var zeroNoun = customMorph.analyzeAndDisambiguate("Gizli belgeler açığa çıktı.");
+    Assert.assertEquals(1, zeroNoun.getMweSpans().size());
+    Assert.assertEquals("açığa çıkmak", zeroNoun.getMweSpans().getFirst().lemma());
+
+    var derivedAdj = customMorph.analyzeAndDisambiguate("Ekipler düzeneği etkisiz hale getirdi.");
+    Assert.assertEquals(1, derivedAdj.getMweSpans().size());
+    Assert.assertEquals("etkisiz hale getirmek", derivedAdj.getMweSpans().getFirst().lemma());
+
+    // Derived causative and denominal verbs ("uyandırmak" from "uyanmak", "gerçekleştirmek" from "gerçek:Adj").
+    var causLex = customMorph.analyzeAndDisambiguate("Konuşma büyük yankı uyandırdı.");
+    Assert.assertEquals(1, causLex.getMweSpans().size());
+    Assert.assertEquals("yankı uyandırmak", causLex.getMweSpans().getFirst().lemma());
+    Assert.assertTrue(causLex.getMweSpans().getFirst().voiceDerivations().isEmpty());
+
+    var denomPass = customMorph.analyzeAndDisambiguate("Resmi ziyaret gerçekleştirildi.");
+    Assert.assertEquals(1, denomPass.getMweSpans().size());
+    Assert.assertEquals("ziyaret gerçekleştirmek", denomPass.getMweSpans().getFirst().lemma());
+    Assert.assertEquals(
+        List.of(TurkishMorphotactics.pass), denomPass.getMweSpans().getFirst().voiceDerivations());
+
+    // Frozen cranberry complement ("satın almak") and "vardı" (var:Adj|Zero->Verb vs varmak:Verb).
+    Assert.assertEquals(
+        "satın almak",
+        customMorph.analyzeAndDisambiguate("Yeni bir ev satın aldı.").getMweSpans().getFirst().lemma());
+    Assert.assertEquals(
+        "karara varmak",
+        customMorph.analyzeAndDisambiguate("Kurul sonunda karara vardı.").getMweSpans().getFirst().lemma());
+
+    // Guard: Loc+ki relative ("katkıdaki") must NOT match Loc complement ("katkıda bulunmak").
+    var relGuard = customMorph.analyzeAndDisambiguate("Bu katkıdaki payı bulundu.");
+    Assert.assertTrue(relGuard.getMweSpans().isEmpty());
   }
 }
