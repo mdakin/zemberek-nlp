@@ -16,11 +16,15 @@ public final class MweConfig {
   private final MweMode mode;
   private final MultiWordExpressionLexicon mweLexicon;
   private final boolean enableProductiveMReduplication;
+  private final boolean includeProperGazetteer;
+  private final boolean includePersonGazetteer;
 
   private MweConfig(Builder builder) {
     this.mode = Objects.requireNonNull(builder.mode, "mode");
     this.mweLexicon = builder.mweLexicon;
     this.enableProductiveMReduplication = builder.enableProductiveMReduplication;
+    this.includeProperGazetteer = builder.includeProperGazetteer;
+    this.includePersonGazetteer = builder.includePersonGazetteer;
   }
 
   /** Default configuration: {@link MweMode#SPAN}, default {@code tr/mwe.dict}, and {@code m}-reduplication enabled. */
@@ -50,10 +54,38 @@ public final class MweConfig {
     return enableProductiveMReduplication;
   }
 
+  /** Whether to append the bundled multi-word proper-entity gazetteer ({@code tr/mwe-proper.dict}). */
+  public boolean includeProperGazetteer() {
+    return includeProperGazetteer;
+  }
+
+  /** Whether to append the bundled multi-word person-name gazetteer ({@code tr/mwe-person.dict}). */
+  public boolean includePersonGazetteer() {
+    return includePersonGazetteer;
+  }
+
+  /** Resolves the effective Layer-1 {@link MultiWordExpressionLexicon} for this configuration. */
+  public MultiWordExpressionLexicon resolveLexicon() {
+    var base = mweLexicon != null ? mweLexicon : MultiWordExpressionLexicon.getDefault();
+    if (!includeProperGazetteer && !includePersonGazetteer) {
+      return base;
+    }
+    var builder = MultiWordExpressionLexicon.builder().addLexicon(base);
+    if (includeProperGazetteer) {
+      builder.addDefaultProper();
+    }
+    if (includePersonGazetteer) {
+      builder.addDefaultPersonNames();
+    }
+    return builder.build();
+  }
+
   public static final class Builder {
     private MweMode mode = MweMode.SPAN;
     private MultiWordExpressionLexicon mweLexicon;
     private boolean enableProductiveMReduplication = true;
+    private boolean includeProperGazetteer = false;
+    private boolean includePersonGazetteer = false;
 
     private Builder() {}
 
@@ -69,6 +101,16 @@ public final class MweConfig {
 
     public Builder enableProductiveMReduplication(boolean enable) {
       this.enableProductiveMReduplication = enable;
+      return this;
+    }
+
+    public Builder includeProperGazetteer(boolean include) {
+      this.includeProperGazetteer = include;
+      return this;
+    }
+
+    public Builder includePersonGazetteer(boolean include) {
+      this.includePersonGazetteer = include;
       return this;
     }
 

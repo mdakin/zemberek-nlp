@@ -108,11 +108,8 @@ public class TurkishMorphology {
       return;
     }
     this.mweMode = mweConfig.mode();
-    MultiWordExpressionLexicon mweLex = mweConfig.mweLexicon() != null
-        ? mweConfig.mweLexicon()
-        : MultiWordExpressionLexicon.getDefault();
     this.mweAnalyzer = new MultiWordExpressionAnalyzer(
-        mweLex,
+        mweConfig.resolveLexicon(),
         this.morphotactics,
         this.analyzer,
         this.ignoreDiacriticsInAnalysis,
