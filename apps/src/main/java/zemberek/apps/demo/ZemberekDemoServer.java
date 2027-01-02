@@ -13,13 +13,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -37,7 +40,12 @@ import zemberek.morphology.analysis.SingleAnalysis;
 import zemberek.morphology.analysis.format.ApertiumFormatter;
 import zemberek.morphology.analysis.format.ConlluFormatter;
 import zemberek.morphology.analysis.format.ConlluMwtSpan;
+import zemberek.morphology.analysis.format.JsonMorphologyFormatter;
 import zemberek.morphology.analysis.format.OflazerFormatter;
+import zemberek.morphology.analysis.format.ZemberekSentenceFormatter;
+import zemberek.morphology.analysis.mwe.MweConfig;
+import zemberek.morphology.analysis.mwe.MweMode;
+import zemberek.morphology.analysis.mwe.MweSpan;
 import zemberek.ner.EntityRecognitionResult;
 import zemberek.ner.EntitySpan;
 import zemberek.ner.TurkishNer;
@@ -72,7 +80,12 @@ public final class ZemberekDemoServer {
           Paths.get("apps/src/main/resources/webdemo"),
           Paths.get("src/main/resources/webdemo"));
 
+  private record MweProfileKey(
+      MweMode mode, boolean verbal, boolean mRedup, boolean proper, boolean person) {}
+
   private final TurkishMorphology morphology;
+  private final Map<MweProfileKey, TurkishMorphology> mweMorphologyCache =
+      new ConcurrentHashMap<>();
   private final NormalizationInspector normInspector;
   private final DeasciifierInspector deasciifierInspector;
   private final TurkishDependencyParser dependencyParser;
@@ -137,6 +150,25 @@ public final class ZemberekDemoServer {
   public record MorphFormatValueDto(
       String id, String label, String best, List<String> alts) {}
 
+  public record WordMweTagDto(
+      int spanId, String type, String lemma, boolean head, List<String> voice) {}
+
+  public record MweSpanDto(
+      int sentenceIndex,
+      int id,
+      String type,
+      String lemma,
+      String surface,
+      List<Integer> tokenIndices,
+      List<Integer> globalWordIndices,
+      int headTokenIndex,
+      boolean contiguous,
+      boolean verbal,
+      List<String> voiceDerivations) {}
+
+  public record MorphSentenceMweDto(
+      int sentenceIndex, String text, List<String> tokens, List<MweSpanDto> spans) {}
+
   public record MorphWordDto(
       String surface,
       String lemma,
@@ -145,7 +177,9 @@ public final class ZemberekDemoServer {
       int parseCount,
       String bestFormatted,
       List<String> altParses,
-      List<MorphFormatValueDto> formats) {}
+      List<MorphFormatValueDto> formats,
+      String mweType,
+      List<WordMweTagDto> mweTags) {}
 
   public record MorphExportDto(String id, String label, String hint, String content) {}
 
@@ -156,7 +190,11 @@ public final class ZemberekDemoServer {
       int ambiguousCount,
       List<String> selectedFormats,
       List<MorphWordDto> words,
-      List<MorphExportDto> exports) {}
+      List<MorphExportDto> exports,
+      String mweMode,
+      int mweSpanCount,
+      List<MweSpanDto> mweSpans,
+      List<MorphSentenceMweDto> mweSentences) {}
 
   private record MorphFormatterEntry(MorphFormatMeta meta, AnalysisFormatter formatter) {}
 
@@ -168,11 +206,17 @@ public final class ZemberekDemoServer {
   private static Map<String, MorphFormatterEntry> buildMorphFormatters() {
     Map<String, MorphFormatterEntry> m = new LinkedHashMap<>();
     addFormat(m, "zemberek", "Zemberek (Default)",
-        "Dictionary lemma + surface allomorphs & morpheme IDs with | and → derivation boundaries",
+        "Dictionary lemma + surface allomorphs, | and → derivations, and stand-off # mwe spans",
         AnalysisFormatters.DEFAULT);
     addFormat(m, "zemberek_lexical", "Zemberek Lexical",
-        "Dictionary lemma + lexical morpheme tags without surface allomorphs",
+        "Dictionary lemma + lexical morpheme tags without surface allomorphs + # mwe spans",
         AnalysisFormatters.DEFAULT_LEXICAL);
+    addFormat(m, "json", "JSON (Zemberek)",
+        "Structured RFC 8259 JSON with 0-based offsets, Inflectional Groups (IGs), and stand-off mwes",
+        JsonMorphologyFormatter.PRETTY);
+    addFormat(m, "jsonl", "JSONL (Corpus)",
+        "One compact JSON object per sentence line (JSON Lines) for Python, DuckDB & LLM pipelines",
+        JsonMorphologyFormatter.COMPACT);
     addFormat(m, "oflazer_metu", "Oflazer (METU-Sabancı)",
         "Strict Oflazer / METU-Sabancı IG format (+Pnon/+Nom, +Pos polarity, ^DB+ splits)",
         AnalysisFormatters.OFLAZER_STRICT);
@@ -191,6 +235,9 @@ public final class ZemberekDemoServer {
     addFormat(m, "conllu_imst", "CoNLL-U (UD IMST)",
         "Universal Dependencies v2 (UD_Turkish-IMST profile) with MWT splitting",
         CONLLU_IMST);
+    addFormat(m, "parseme_cupt", "PARSEME 1.3 (.cupt)",
+        "11-column UD CoNLL-U + PARSEME:MWE stand-off multi-word expression annotations",
+        CONLLU_BOUN);
     addFormat(m, "apertium", "Apertium Turkic",
         "Pan-Turkic Apertium tagset & ^surface/analysis$ lexical stream (apertium-tur)",
         ApertiumFormatter.INSTANCE);
@@ -273,7 +320,19 @@ public final class ZemberekDemoServer {
 
   private record DeasciifyRequest(String text, String engine, Boolean compareAll) {}
 
-  public record MorphRequest(String text, List<String> formats) {}
+  public record MorphRequest(
+      String text,
+      List<String> formats,
+      String mweMode,
+      Boolean enableVerbalMwes,
+      Boolean enableProductiveMRedup,
+      Boolean includeProperGazetteer,
+      Boolean includePersonGazetteer) {
+
+    public MorphRequest(String text, List<String> formats) {
+      this(text, formats, null, null, null, null, null);
+    }
+  }
 
   private record NerRequest(String text, Boolean includeStructured) {}
 
@@ -374,6 +433,9 @@ public final class ZemberekDemoServer {
       }
       deasciifierInspector.warmup();
       morphology.analyzeAndDisambiguate("Yarın ben de geleceğim.");
+      resolveMorphologyForRequest(
+              new MorphRequest("Hafta sonlarında saçına fön çektirdi.", null, "span", true, true, false, false))
+          .analyzeAndDisambiguate("Hafta sonlarında saçına fön çektirdi.");
       if (dependencyParser != null) {
         dependencyParser.parse("Yarın ben de geleceğim.");
       }
@@ -422,26 +484,80 @@ public final class ZemberekDemoServer {
     List<MorphFormatterEntry> activeEntries =
         resolveMorphFormatters(req == null ? null : req.formats());
     List<String> selectedIds = activeEntries.stream().map(e -> e.meta().id()).toList();
+    String effectiveMweMode = normalizeMweModeName(req == null ? null : req.mweMode());
     if (text.isEmpty()) {
-      return new MorphResponse(0.0, 0, 0, 0, selectedIds, List.of(), List.of());
+      return new MorphResponse(
+          0.0, 0, 0, 0, selectedIds, List.of(), List.of(), effectiveMweMode, 0, List.of(), List.of());
     }
 
     List<MorphWordDto> words = new ArrayList<>();
     List<SentenceAnalysis> sentenceAnalyses = new ArrayList<>();
+    List<MweSpanDto> allMweSpans = new ArrayList<>();
+    List<MorphSentenceMweDto> mweSentences = new ArrayList<>();
     int ambiguousCount = 0;
     long t0 = System.nanoTime();
     synchronized (engineLock) {
+      TurkishMorphology activeMorph = resolveMorphologyForRequest(req);
       List<String> sents = TurkishSentenceExtractor.DEFAULT.fromParagraph(text);
       if (sents.isEmpty()) {
         sents = List.of(text);
       }
+      int sentIdx = 0;
       for (String s : sents) {
         if (s.isBlank()) {
           continue;
         }
-        SentenceAnalysis sa = morphology.analyzeAndDisambiguate(s);
+        int baseGlobalWordIdx = words.size();
+        SentenceAnalysis sa = activeMorph.analyzeAndDisambiguate(s);
         sentenceAnalyses.add(sa);
-        for (SentenceWordAnalysis swa : sa.getWordAnalyses()) {
+        List<SentenceWordAnalysis> sentWords = sa.getWordAnalyses();
+
+        Map<Integer, List<WordMweTagDto>> tagsByLocalIdx = new HashMap<>();
+        List<MweSpanDto> sentSpanDtos = new ArrayList<>(sa.getMweSpans().size());
+        for (MweSpan sp : sa.getMweSpans()) {
+          int[] rawIdx = sp.tokenIndices();
+          List<Integer> localIndices = Arrays.stream(rawIdx).boxed().toList();
+          List<Integer> globalIndices =
+              Arrays.stream(rawIdx).map(i -> baseGlobalWordIdx + i).boxed().toList();
+          String spanSurface =
+              Arrays.stream(rawIdx)
+                  .filter(i -> i >= 0 && i < sentWords.size())
+                  .mapToObj(i -> sentWords.get(i).getWordAnalysis().getInput())
+                  .collect(Collectors.joining(sp.isContiguous() ? " " : " … "));
+          List<String> voiceIds = sp.voiceDerivations().stream().map(m -> m.id).toList();
+          String typeStr = sp.type().getStringForm();
+          sentSpanDtos.add(
+              new MweSpanDto(
+                  sentIdx,
+                  sp.id(),
+                  typeStr,
+                  sp.lemma(),
+                  spanSurface,
+                  localIndices,
+                  globalIndices,
+                  sp.headTokenIndex(),
+                  sp.isContiguous(),
+                  sp.type().isVerbalPredicate(),
+                  voiceIds));
+          for (int tokIdx : rawIdx) {
+            tagsByLocalIdx
+                .computeIfAbsent(tokIdx, k -> new ArrayList<>(1))
+                .add(
+                    new WordMweTagDto(
+                        sp.id(),
+                        typeStr,
+                        sp.lemma(),
+                        tokIdx == sp.headTokenIndex(),
+                        voiceIds));
+          }
+        }
+        allMweSpans.addAll(sentSpanDtos);
+        List<String> tokenSurfaces =
+            sentWords.stream().map(w -> w.getWordAnalysis().getInput()).toList();
+        mweSentences.add(new MorphSentenceMweDto(sentIdx, s, tokenSurfaces, sentSpanDtos));
+
+        for (int localIdx = 0; localIdx < sentWords.size(); localIdx++) {
+          SentenceWordAnalysis swa = sentWords.get(localIdx);
           SingleAnalysis best = swa.getBestAnalysis();
           int parseCount = swa.getWordAnalysis().analysisCount();
           if (parseCount > 1) {
@@ -474,6 +590,9 @@ public final class ZemberekDemoServer {
                     entry.meta().id(), entry.meta().label(), fmtBest, List.copyOf(seenAlts)));
           }
 
+          String mergedMweType = best.isMwe() ? best.getMweType().getStringForm() : null;
+          List<WordMweTagDto> wordTags = tagsByLocalIdx.getOrDefault(localIdx, List.of());
+
           words.add(
               new MorphWordDto(
                   surface,
@@ -483,8 +602,11 @@ public final class ZemberekDemoServer {
                   parseCount,
                   defaultBest,
                   defaultAlts,
-                  formatValues));
+                  formatValues,
+                  mergedMweType,
+                  wordTags));
         }
+        sentIdx++;
       }
     }
 
@@ -496,7 +618,52 @@ public final class ZemberekDemoServer {
         ambiguousCount,
         selectedIds,
         words,
-        exports);
+        exports,
+        effectiveMweMode,
+        allMweSpans.size(),
+        allMweSpans,
+        mweSentences);
+  }
+
+  private static String normalizeMweModeName(String rawMode) {
+    if (rawMode == null || rawMode.isBlank()) {
+      return "off";
+    }
+    return switch (rawMode.trim().toLowerCase(Locale.ROOT)) {
+      case "span" -> "span";
+      case "merge" -> "merge";
+      default -> "off";
+    };
+  }
+
+  private TurkishMorphology resolveMorphologyForRequest(MorphRequest req) {
+    String modeName = normalizeMweModeName(req == null ? null : req.mweMode());
+    if ("off".equals(modeName)) {
+      return morphology;
+    }
+    MweMode mode = "merge".equals(modeName) ? MweMode.MERGE : MweMode.SPAN;
+    boolean verbal = req.enableVerbalMwes() == null || req.enableVerbalMwes();
+    boolean mRedup = req.enableProductiveMRedup() == null || req.enableProductiveMRedup();
+    boolean proper = Boolean.TRUE.equals(req.includeProperGazetteer());
+    boolean person = Boolean.TRUE.equals(req.includePersonGazetteer());
+    MweProfileKey key = new MweProfileKey(mode, verbal, mRedup, proper, person);
+
+    return mweMorphologyCache.computeIfAbsent(
+        key,
+        k ->
+            TurkishMorphology.builder()
+                .setLexicon(morphology.getLexicon())
+                .setMorphotactics(morphology.getMorphotactics())
+                .setAmbiguityResolver(morphology.getAmbiguityResolver())
+                .enableMultiWordExpressions(
+                    MweConfig.builder()
+                        .mode(k.mode())
+                        .enableVerbalMwes(k.verbal())
+                        .enableProductiveMReduplication(k.mRedup())
+                        .includeProperGazetteer(k.proper())
+                        .includePersonGazetteer(k.person())
+                        .build())
+                .build());
   }
 
   private static List<MorphFormatterEntry> resolveMorphFormatters(List<String> requested) {
@@ -531,6 +698,32 @@ public final class ZemberekDemoServer {
       AnalysisFormatter fmt = entry.formatter();
       MorphExportDto dto =
           switch (entry.meta().id()) {
+            case "zemberek" ->
+                new MorphExportDto(
+                    "zemberek",
+                    entry.meta().label(),
+                    "Native Zemberek sentence output (# text / # mwe headers + 0-based token & MWE rows)",
+                    ZemberekSentenceFormatter.DEFAULT.formatSentences(sentences));
+            case "zemberek_lexical" ->
+                new MorphExportDto(
+                    "zemberek_lexical",
+                    entry.meta().label(),
+                    "Native Zemberek lexical sentence output (# text / # mwe headers + lexical tags)",
+                    ZemberekSentenceFormatter.LEXICAL.formatSentences(sentences));
+            case "json" ->
+                new MorphExportDto(
+                    "json",
+                    entry.meta().label(),
+                    "Structured RFC 8259 JSON (0-based token offsets, Inflectional Groups, stand-off mwes)",
+                    sentences.size() == 1
+                        ? JsonMorphologyFormatter.PRETTY.formatSentence(sentences.getFirst())
+                        : JsonMorphologyFormatter.PRETTY.formatJsonArray(sentences));
+            case "jsonl" ->
+                new MorphExportDto(
+                    "jsonl",
+                    entry.meta().label(),
+                    "Strict JSON Lines (1 compact sentence JSON object per line)",
+                    JsonMorphologyFormatter.JSONL.formatJsonLines(sentences));
             case "conllu_boun" ->
                 new MorphExportDto(
                     "conllu_boun",
@@ -543,6 +736,12 @@ public final class ZemberekDemoServer {
                     entry.meta().label(),
                     "10-column Universal Dependencies v2 (UD_Turkish-IMST, autonomous MWT splitting)",
                     CONLLU_IMST.formatSentences(sentences).trim());
+            case "parseme_cupt" ->
+                new MorphExportDto(
+                    "parseme_cupt",
+                    entry.meta().label(),
+                    "11-column PARSEME 1.3 .cupt (UD CoNLL-U + PARSEME:MWE column)",
+                    CONLLU_BOUN.formatSentencesCupt(sentences).trim());
             case "apertium" ->
                 new MorphExportDto(
                     "apertium",
