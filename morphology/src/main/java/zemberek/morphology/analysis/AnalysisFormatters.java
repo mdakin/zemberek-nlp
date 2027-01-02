@@ -169,7 +169,8 @@ public class AnalysisFormatters {
 
       // root and suffix formatting
 
-      String stemStr = useRoot ? analysis.getDictionaryItem().root : analysis.getStem();
+      String stemStr = (useRoot ? analysis.getDictionaryItem().root : analysis.getStem())
+          .replace(' ', '_');
       sb.append(stemStr).append('+');
       DictionaryItem item = analysis.getDictionaryItem();
       PrimaryPos pos = item.primaryPos;
@@ -305,7 +306,7 @@ public class AnalysisFormatters {
 
       for (MorphemeData mSurface : analysis.getMorphemeDataList()) {
         if (!mSurface.surface.isEmpty()) {
-          tokens.add(mSurface.surface);
+          tokens.add(mSurface.surface.replace(' ', '_'));
         }
       }
       return String.join(" ", tokens);

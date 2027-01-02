@@ -141,7 +141,7 @@ public final class SegmentedSurfaceFormatter implements AnalysisFormatter {
       SingleAnalysis analysis, String canonicalStem, List<MorphemeData> mds) {
     List<String> surfSegments = new ArrayList<>(mds.size());
     List<String> glossSegments = new ArrayList<>(mds.size());
-    surfSegments.add(analysis.getStem());
+    surfSegments.add(analysis.getStem().replace(' ', '_'));
     glossSegments.add(canonicalStem);
 
     for (int i = 1; i < mds.size(); i++) {
@@ -168,15 +168,18 @@ public final class SegmentedSurfaceFormatter implements AnalysisFormatter {
     if (item.primaryPos == PrimaryPos.Punctuation) {
       return analysis.surfaceForm();
     }
+    String raw;
     if (item.primaryPos == PrimaryPos.Verb) {
-      return item.root;
+      raw = item.root;
+    } else {
+      raw = switch (item.secondaryPos) {
+        case ProperNoun, Abbreviation, RegularAbbreviation -> item.lemma;
+        default -> (item.primaryPos == PrimaryPos.Numeral
+                && analysis.getStem().chars().anyMatch(Character::isDigit))
+            ? analysis.getStem()
+            : item.normalizedLemma();
+      };
     }
-    return switch (item.secondaryPos) {
-      case ProperNoun, Abbreviation, RegularAbbreviation -> item.lemma;
-      default -> (item.primaryPos == PrimaryPos.Numeral
-              && analysis.getStem().chars().anyMatch(Character::isDigit))
-          ? analysis.getStem()
-          : item.normalizedLemma();
-    };
+    return raw.replace(' ', '_');
   }
 }

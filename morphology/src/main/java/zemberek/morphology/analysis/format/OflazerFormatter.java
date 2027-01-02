@@ -130,16 +130,19 @@ public final class OflazerFormatter implements AnalysisFormatter {
   }
 
   private String resolveRoot(SingleAnalysis analysis, DictionaryItem item) {
+    String raw;
     if (item.primaryPos == PrimaryPos.Verb || dialect == Dialect.SAK_2008) {
-      return item.root;
+      raw = item.root;
+    } else {
+      raw = switch (item.secondaryPos) {
+        case ProperNoun, Abbreviation, RegularAbbreviation -> item.lemma;
+        default -> (item.primaryPos == PrimaryPos.Numeral
+                && analysis.getStem().chars().anyMatch(Character::isDigit))
+            ? analysis.getStem()
+            : item.normalizedLemma();
+      };
     }
-    return switch (item.secondaryPos) {
-      case ProperNoun, Abbreviation, RegularAbbreviation -> item.lemma;
-      default -> (item.primaryPos == PrimaryPos.Numeral
-              && analysis.getStem().chars().anyMatch(Character::isDigit))
-          ? analysis.getStem()
-          : item.normalizedLemma();
-    };
+    return raw.replace(' ', '_');
   }
 
   private void appendGroup(
