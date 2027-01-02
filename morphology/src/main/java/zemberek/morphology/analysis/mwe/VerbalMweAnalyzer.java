@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import zemberek.core.turkish.PrimaryPos;
+import zemberek.core.turkish.RootAttribute;
 import zemberek.core.turkish.Turkish;
 import zemberek.morphology.analysis.SentenceWordAnalysis;
 import zemberek.morphology.analysis.SingleAnalysis;
@@ -182,10 +183,11 @@ public final class VerbalMweAnalyzer {
 
   private static boolean matchesMergedCompoundPreverb(
       String expectedCombinedStem, ComplementSlot finalSlot, SingleAnalysis best) {
-    var itemRoot = MultiWordExpressionLexicon.normalizeToken(best.getDictionaryItem().root, Turkish.LOCALE);
+    var item = best.getDictionaryItem();
+    var itemRoot = MultiWordExpressionLexicon.normalizeToken(item.root, Turkish.LOCALE);
     var stemNorm = MultiWordExpressionLexicon.normalizeToken(best.getStem(), Turkish.LOCALE);
     return (itemRoot.equals(expectedCombinedStem) || stemNorm.equals(expectedCombinedStem))
-        && matchesCaseAndPoss(finalSlot, best.getGroup(0));
+        && matchesCaseAndPoss(finalSlot, best.getGroup(0), item.hasAttribute(RootAttribute.CompoundP3sg));
   }
 
   private static boolean matchesSlot(ComplementSlot slot, SentenceWordAnalysis swa) {
@@ -218,16 +220,18 @@ public final class VerbalMweAnalyzer {
     }
 
     var item = analysis.getDictionaryItem();
+    var normLemma = MultiWordExpressionLexicon.normalizeToken(item.lemma, Turkish.LOCALE);
+    var normRoot = MultiWordExpressionLexicon.normalizeToken(item.root, Turkish.LOCALE);
+    boolean isCompoundP3sgItem = item.hasAttribute(RootAttribute.CompoundP3sg);
+
     if (analysis.groupCount() == 1) {
-      var normLemma = MultiWordExpressionLexicon.normalizeToken(item.lemma, Turkish.LOCALE);
-      var normRoot = MultiWordExpressionLexicon.normalizeToken(item.root, Turkish.LOCALE);
       boolean lemmaMatch =
           normLemma.equals(slot.normalizedLemma()) || normRoot.equals(slot.normalizedLemma());
-      return lemmaMatch && matchesCaseAndPoss(slot, analysis.getGroup(0));
+      return lemmaMatch && matchesCaseAndPoss(slot, analysis.getGroup(0), isCompoundP3sgItem);
     }
 
     // Derived nominal/adjectival/infinitival complements ("ev sahipliği" -> sahip+Ness,
-    // "açığa" -> açık+Zero->Noun, "iyileşme" -> iyi+Become+Inf2) match when no earlier group
+    // "garibine" -> garip+Zero->Noun, "iyileşme" -> iyi+Become+Inf2) match when no earlier group
     // carried case/possessive inflection and the final derivational stem equals slot.normalizedLemma().
     if (hasCaseOrPossInEarlierGroups(analysis)) {
       return false;
@@ -236,8 +240,13 @@ public final class VerbalMweAnalyzer {
     var derivedLemma = lemmas.isEmpty()
         ? ""
         : MultiWordExpressionLexicon.normalizeToken(lemmas.getLast(), Turkish.LOCALE);
-    return derivedLemma.equals(slot.normalizedLemma())
-        && matchesCaseAndPoss(slot, analysis.getLastGroup());
+    boolean pureZeroNominal = analysis.groupCount() == 2
+        && !analysis.getGroup(1).getMorphemes().isEmpty()
+        && analysis.getGroup(1).getMorphemes().getFirst().morpheme == TurkishMorphotactics.zero;
+    boolean stemMatches = derivedLemma.equals(slot.normalizedLemma())
+        || (pureZeroNominal
+            && (normLemma.equals(slot.normalizedLemma()) || normRoot.equals(slot.normalizedLemma())));
+    return stemMatches && matchesCaseAndPoss(slot, analysis.getLastGroup(), false);
   }
 
   private static boolean hasCaseOrPossInEarlierGroups(SingleAnalysis analysis) {
@@ -251,12 +260,14 @@ public final class VerbalMweAnalyzer {
     return false;
   }
 
-  private static boolean matchesCaseAndPoss(ComplementSlot slot, MorphemeGroup group) {
+  private static boolean matchesCaseAndPoss(
+      ComplementSlot slot, MorphemeGroup group, boolean isCompoundP3sgItem) {
     Morpheme actualCase = extractGroupMorpheme(group, CASE_MORPHEMES);
     Morpheme actualPoss = extractGroupMorpheme(group, POSS_MORPHEMES);
 
     boolean possOk = switch (slot.possConstraint()) {
-      case NONE -> actualPoss == null;
+      case NONE -> actualPoss == null
+          || (isCompoundP3sgItem && actualPoss == TurkishMorphotactics.p3sg);
       case P3SG -> actualPoss == TurkishMorphotactics.p3sg;
       case ANY_REQUIRED -> actualPoss != null;
       case FLEXIBLE -> true;
