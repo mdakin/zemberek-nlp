@@ -67,6 +67,10 @@ public class MweFormattersTest {
 
     // 2. Nested LVC + Compound ("Bu konu göz önünde bulundurulmalıdır.")
     var nestedSent = spanMorphology.analyzeAndDisambiguate("Bu konu göz önünde bulundurulmalıdır.");
+    String nestedConllu = conllu.formatSentence(nestedSent);
+    Assert.assertTrue(
+        nestedConllu.contains(
+            "Mwe=1:LVC;2:Compound|MweLemma=göz_önünde_bulundurmak;göz_önü|MweVoice=1:Pass"));
     String[] nestedLines = conllu.formatSentenceCupt(nestedSent).trim().split("\n");
     Assert.assertTrue(nestedLines[0].startsWith("# text = "));
     Assert.assertTrue(nestedLines[3].endsWith("\t1:LVC;2:Compound")); // 3 göz

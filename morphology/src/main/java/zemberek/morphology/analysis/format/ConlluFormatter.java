@@ -511,23 +511,29 @@ public final class ConlluFormatter implements AnalysisFormatter {
     }
     items.add("Mwe=" + formatMweTagColumn(wordSpans, wordIndex));
 
-    List<String> lemmas = new ArrayList<>(1);
-    List<String> voices = new ArrayList<>(1);
+    List<MweSpan> startingSpans = new ArrayList<>(1);
     for (MweSpan span : wordSpans) {
       if (span.firstTokenIndex() == wordIndex) {
-        lemmas.add(sanitizeMiscValue(span.lemma().replace(' ', '_')));
-        if (!span.voiceDerivations().isEmpty()) {
-          voices.add(span.voiceDerivations().stream()
-              .map(m -> m.id)
-              .collect(Collectors.joining("+")));
-        }
+        startingSpans.add(span);
       }
     }
-    if (!lemmas.isEmpty()) {
+    if (!startingSpans.isEmpty()) {
+      boolean multiStart = startingSpans.size() > 1;
+      List<String> lemmas = new ArrayList<>(startingSpans.size());
+      List<String> voices = new ArrayList<>(startingSpans.size());
+      for (MweSpan span : startingSpans) {
+        lemmas.add(sanitizeMiscValue(span.lemma().replace(' ', '_')));
+        if (!span.voiceDerivations().isEmpty()) {
+          String voiceStr = span.voiceDerivations().stream()
+              .map(m -> m.id)
+              .collect(Collectors.joining("+"));
+          voices.add(multiStart ? (span.id() + ":" + voiceStr) : voiceStr);
+        }
+      }
       items.add("MweLemma=" + String.join(";", lemmas));
-    }
-    if (!voices.isEmpty()) {
-      items.add("MweVoice=" + String.join(";", voices));
+      if (!voices.isEmpty()) {
+        items.add("MweVoice=" + String.join(";", voices));
+      }
     }
   }
 
