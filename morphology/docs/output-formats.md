@@ -69,6 +69,10 @@ Key behaviors aligned with `UD_Turkish-BOUN` and the **UD Turkic Harmonization**
   - `AnalysisFormatters.CANONICAL_SURFACE_SEQUENCE`: Restores mutated stems while keeping surface suffix allomorphs (`kitap ımız dan`, `git iyor`, `ara ıyor`), preventing root-allomorph vocabulary splits in BPE/LLM pre-tokenization.
   - `AnalysisFormatters.LEIPZIG_INTERLINEAR`: Two-tier tab-separated Leipzig Glossing Rules output (`kitab-ımız-dan\tkitap-POSS.1PL-ABL`).
 
+### 2.4 Structured RFC 8259 JSON & JSON Lines (`JsonMorphologyFormatter`)
+
+`JsonMorphologyFormatter` serializes `SingleAnalysis`, `WordAnalysis`, and `SentenceAnalysis` into zero-dependency RFC 8259 JSON (`PRETTY`, `COMPACT`, `DETAILED`) and streaming JSON Lines (`JSONL`) with `camelCase` keys, 0-based token indices and UTF-16 `[start, end)` character offsets, Inflectional Group (`groups`) decompositions, opt-in per-morpheme surface allomorphs (`morphemeDetails`), and stand-off multi-word expression spans (`mwes`). For the complete field reference and Draft 2020-12 JSON Schema, see [json-output-schema.md](json-output-schema.md).
+
 ---
 
 ## 3. Documented Irreducible Differences (Lexicon & Morphotactic Scope)
