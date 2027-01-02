@@ -120,12 +120,4 @@ public class VerbalMweLexiconIntegrityTest {
     }
     return null;
   }
-
-  private static String capitalizeFirst(String text) {
-    if (text.isEmpty()) {
-      return text;
-    }
-    return text.substring(0, 1).toUpperCase(zemberek.core.turkish.Turkish.LOCALE)
-        + text.substring(1);
-  }
 }
