@@ -83,6 +83,15 @@ public class VerbalMweTest {
     Assert.assertEquals("göz önü", innerComp.lemma());
     Assert.assertArrayEquals(new int[]{2, 3}, innerComp.tokenIndices());
 
+    // MweMode.MERGE also matches Layer-2 verbal MWEs over an already-merged CompoundP3sg preverb.
+    var nestedMerge = mergeMorphology.analyzeAndDisambiguate("Bu konu göz önünde bulundurulmalıdır.");
+    Assert.assertEquals(5, nestedMerge.size());
+    Assert.assertEquals(2, nestedMerge.getMweSpans().size());
+    Assert.assertEquals("göz önünde bulundurmak", nestedMerge.getMweSpans().get(0).lemma());
+    Assert.assertArrayEquals(new int[]{2, 3}, nestedMerge.getMweSpans().get(0).tokenIndices());
+    Assert.assertEquals("göz önü", nestedMerge.getMweSpans().get(1).lemma());
+    Assert.assertArrayEquals(new int[]{2}, nestedMerge.getMweSpans().get(1).tokenIndices());
+
     // Lexicalized passive verb entry ("alınmak" in master-dictionary.dict -> base "dikkate almak" + [Pass]).
     var lexPass = spanMorphology.analyzeAndDisambiguate("Bu öneri dikkate alındı.");
     Assert.assertEquals(1, lexPass.getMweSpans().size());
