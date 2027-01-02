@@ -1,0 +1,59 @@
+## Zemberek Starter Layer-2 Verbal Multi-Word Expression Dictionary (LVC & VID)
+##
+## Format:
+##   citation [Comp:compSpec; Case:caseSpec; Verb:verbInf; Root:verbRoot; Mwe:LVC|VID; PossFlex:true|false]
+##
+## Comp supports:
+##   - Single or multi-word nominal preverb (e.g. "Comp:yardım", "Comp:göz ön; Case:P3sg+Loc")
+##   - Multi-argument idiom slots with per-slot case constraints (e.g. "Comp:ok:Nom,yay:Abl")
+
+## --- Light-Verb Constructions (LVC) ---
+yardım etmek [Comp:yardım; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+devam etmek [Comp:devam; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+kabul etmek [Comp:kabul; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+ifade etmek [Comp:ifade; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+teşekkür etmek [Comp:teşekkür; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+tespit etmek [Comp:tespit; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+takip etmek [Comp:takip; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+tercih etmek [Comp:tercih; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+kontrol etmek [Comp:kontrol; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+mücadele etmek [Comp:mücadele; Case:Nom; Verb:etmek; Root:et; Mwe:LVC; PossFlex:false]
+fön çekmek [Comp:fön; Case:Nom; Verb:çekmek; Root:çek; Mwe:LVC; PossFlex:false]
+dikkat çekmek [Comp:dikkat; Case:Nom; Verb:çekmek; Root:çek; Mwe:LVC; PossFlex:true]
+dikkate almak [Comp:dikkat; Case:Dat; Verb:almak; Root:al; Mwe:LVC; PossFlex:false]
+yer almak [Comp:yer; Case:Nom; Verb:almak; Root:al; Mwe:LVC; PossFlex:false]
+satın almak [Comp:satın; Case:Nom; Verb:almak; Root:al; Mwe:LVC; PossFlex:false]
+ele almak [Comp:el; Case:Dat; Verb:almak; Root:al; Mwe:LVC; PossFlex:false]
+karar vermek [Comp:karar; Case:Nom; Verb:vermek; Root:ver; Mwe:LVC; PossFlex:false]
+izin vermek [Comp:izin; Case:Nom; Verb:vermek; Root:ver; Mwe:LVC; PossFlex:false]
+önem vermek [Comp:önem; Case:Nom; Verb:vermek; Root:ver; Mwe:LVC; PossFlex:false]
+destek vermek [Comp:destek; Case:Nom; Verb:vermek; Root:ver; Mwe:LVC; PossFlex:false]
+cevap vermek [Comp:cevap; Case:Nom; Verb:vermek; Root:ver; Mwe:LVC; PossFlex:false]
+kabul görmek [Comp:kabul; Case:Nom; Verb:görmek; Root:gör; Mwe:LVC; PossFlex:false]
+ileri sürmek [Comp:ileri; Case:Nom; Verb:sürmek; Root:sür; Mwe:LVC; PossFlex:false]
+katkıda bulunmak [Comp:katkı; Case:Loc; Verb:bulunmak; Root:bulun; Mwe:LVC; PossFlex:false]
+ev sahipliği yapmak [Comp:ev sahiplik; Case:P3sg+Nom; Verb:yapmak; Root:yap; Mwe:LVC; PossFlex:false]
+suç duyurusunda bulunmak [Comp:suç duyuru; Case:P3sg+Loc; Verb:bulunmak; Root:bulun; Mwe:LVC; PossFlex:false]
+göz önünde bulundurmak [Comp:göz ön; Case:P3sg+Loc; Verb:bulundurmak; Root:bulundur; Mwe:LVC; PossFlex:false]
+teşekkürlerini sunmak [Comp:teşekkür; Case:Poss+Acc; Verb:sunmak; Root:sun; Mwe:LVC; PossFlex:true]
+
+## --- Verbal Idioms (VID) ---
+ortaya çıkmak [Comp:orta; Case:Dat; Verb:çıkmak; Root:çık; Mwe:VID; PossFlex:false]
+ortaya koymak [Comp:orta; Case:Dat; Verb:koymak; Root:koy; Mwe:VID; PossFlex:false]
+sona ermek [Comp:son; Case:Dat; Verb:ermek; Root:er; Mwe:VID; PossFlex:false]
+meydana gelmek [Comp:meydan; Case:Dat; Verb:gelmek; Root:gel; Mwe:VID; PossFlex:false]
+yol açmak [Comp:yol; Case:Nom; Verb:açmak; Root:aç; Mwe:VID; PossFlex:false]
+dile getirmek [Comp:dil; Case:Dat; Verb:getirmek; Root:getir; Mwe:VID; PossFlex:false]
+kulak asmak [Comp:kulak; Case:Nom; Verb:asmak; Root:as; Mwe:VID; PossFlex:false]
+göz yummak [Comp:göz; Case:Nom; Verb:yummak; Root:yum; Mwe:VID; PossFlex:false]
+göz önüne almak [Comp:göz ön; Case:P3sg+Dat; Verb:almak; Root:al; Mwe:VID; PossFlex:false]
+göz ardı etmek [Comp:göz art; Case:P3sg+Nom; Verb:etmek; Root:et; Mwe:VID; PossFlex:false]
+bir araya gelmek [Comp:bir ara; Case:Dat; Verb:gelmek; Root:gel; Mwe:VID; PossFlex:false]
+bir araya getirmek [Comp:bir ara; Case:Dat; Verb:getirmek; Root:getir; Mwe:VID; PossFlex:false]
+etkisiz hale getirmek [Comp:etkisiz hal; Case:Dat; Verb:getirmek; Root:getir; Mwe:VID; PossFlex:false]
+kontrol altına almak [Comp:kontrol alt; Case:P3sg+Dat; Verb:almak; Root:al; Mwe:VID; PossFlex:false]
+farkına varmak [Comp:fark; Case:Poss+Dat; Verb:varmak; Root:var; Mwe:VID; PossFlex:true]
+hoşuna gitmek [Comp:hoş; Case:Poss+Dat; Verb:gitmek; Root:git; Mwe:VID; PossFlex:true]
+aklına gelmek [Comp:akıl; Case:Poss+Dat; Verb:gelmek; Root:gel; Mwe:VID; PossFlex:true]
+ilgisini çekmek [Comp:ilgi; Case:Poss+Acc; Verb:çekmek; Root:çek; Mwe:VID; PossFlex:true]
+ok yaydan çıkmak [Comp:ok:Nom,yay:Abl; Verb:çıkmak; Root:çık; Mwe:VID; PossFlex:false]

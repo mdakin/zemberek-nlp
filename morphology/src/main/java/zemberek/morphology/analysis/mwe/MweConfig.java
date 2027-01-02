@@ -15,15 +15,19 @@ public final class MweConfig {
 
   private final MweMode mode;
   private final MultiWordExpressionLexicon mweLexicon;
+  private final VerbalMweLexicon verbalMweLexicon;
+  private final boolean enableVerbalMwes;
   private final boolean enableProductiveMReduplication;
 
   private MweConfig(Builder builder) {
     this.mode = Objects.requireNonNull(builder.mode, "mode");
     this.mweLexicon = builder.mweLexicon;
+    this.verbalMweLexicon = builder.verbalMweLexicon;
+    this.enableVerbalMwes = builder.enableVerbalMwes;
     this.enableProductiveMReduplication = builder.enableProductiveMReduplication;
   }
 
-  /** Default configuration: {@link MweMode#SPAN}, default {@code tr/mwe.dict}, and {@code m}-reduplication enabled. */
+  /** Default configuration: {@link MweMode#SPAN}, default {@code tr/mwe.dict} + {@code tr/lvc.dict}, and {@code m}-reduplication. */
   public static MweConfig defaults() {
     return DEFAULT;
   }
@@ -46,6 +50,15 @@ public final class MweConfig {
     return mweLexicon;
   }
 
+  /** Custom Layer-2 verbal lexicon, or {@code null} to load {@link VerbalMweLexicon#getDefault()}. */
+  public VerbalMweLexicon verbalMweLexicon() {
+    return verbalMweLexicon;
+  }
+
+  public boolean enableVerbalMwes() {
+    return enableVerbalMwes;
+  }
+
   public boolean enableProductiveMReduplication() {
     return enableProductiveMReduplication;
   }
@@ -53,6 +66,8 @@ public final class MweConfig {
   public static final class Builder {
     private MweMode mode = MweMode.SPAN;
     private MultiWordExpressionLexicon mweLexicon;
+    private VerbalMweLexicon verbalMweLexicon;
+    private boolean enableVerbalMwes = true;
     private boolean enableProductiveMReduplication = true;
 
     private Builder() {}
@@ -64,6 +79,16 @@ public final class MweConfig {
 
     public Builder mweLexicon(MultiWordExpressionLexicon mweLexicon) {
       this.mweLexicon = mweLexicon;
+      return this;
+    }
+
+    public Builder verbalMweLexicon(VerbalMweLexicon verbalMweLexicon) {
+      this.verbalMweLexicon = verbalMweLexicon;
+      return this;
+    }
+
+    public Builder enableVerbalMwes(boolean enable) {
+      this.enableVerbalMwes = enable;
       return this;
     }
 

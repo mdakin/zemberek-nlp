@@ -20,6 +20,7 @@ import zemberek.morphology.ambiguity.fast.FastPerceptronAmbiguityResolver;
 import zemberek.morphology.analysis.AnalysisCache;
 import zemberek.morphology.analysis.RuleBasedAnalyzer;
 import zemberek.morphology.analysis.SentenceAnalysis;
+import zemberek.morphology.analysis.SentenceWordAnalysis;
 import zemberek.morphology.analysis.SingleAnalysis;
 import zemberek.morphology.analysis.UnidentifiedTokenAnalyzer;
 import zemberek.morphology.analysis.WordAnalysis;
@@ -27,6 +28,9 @@ import zemberek.morphology.analysis.mwe.MultiWordExpressionAnalyzer;
 import zemberek.morphology.analysis.mwe.MultiWordExpressionLexicon;
 import zemberek.morphology.analysis.mwe.MweConfig;
 import zemberek.morphology.analysis.mwe.MweMode;
+import zemberek.morphology.analysis.mwe.MweSpan;
+import zemberek.morphology.analysis.mwe.VerbalMweAnalyzer;
+import zemberek.morphology.analysis.mwe.VerbalMweLexicon;
 import zemberek.morphology.generator.WordGenerator;
 import zemberek.morphology.lexicon.RootLexicon;
 import zemberek.morphology.morphotactics.InformalTurkishMorphotactics;
@@ -48,6 +52,7 @@ public class TurkishMorphology {
   private TurkishMorphotactics morphotactics;
   private volatile AmbiguityResolver ambiguityResolver;
   private MultiWordExpressionAnalyzer mweAnalyzer;
+  private VerbalMweAnalyzer verbalMweAnalyzer;
   private MweMode mweMode = MweMode.SPAN;
 
   private boolean useUnidentifiedTokenAnalyzer;
@@ -117,10 +122,22 @@ public class TurkishMorphology {
         this.analyzer,
         this.ignoreDiacriticsInAnalysis,
         mweConfig.enableProductiveMReduplication());
+    if (mweConfig.enableVerbalMwes()) {
+      VerbalMweLexicon lvcLex = mweConfig.verbalMweLexicon() != null
+          ? mweConfig.verbalMweLexicon()
+          : VerbalMweLexicon.getDefault();
+      if (!lvcLex.isEmpty()) {
+        this.verbalMweAnalyzer = new VerbalMweAnalyzer(lvcLex);
+      }
+    }
   }
 
   public MultiWordExpressionAnalyzer getMweAnalyzer() {
     return mweAnalyzer;
+  }
+
+  public VerbalMweAnalyzer getVerbalMweAnalyzer() {
+    return verbalMweAnalyzer;
   }
 
   public MweMode getMweMode() {
@@ -350,7 +367,25 @@ public class TurkishMorphology {
 
   public SentenceAnalysis disambiguate(String sentence, List<WordAnalysis> sentenceAnalysis) {
     SentenceAnalysis base = getAmbiguityResolver().disambiguate(sentence, sentenceAnalysis);
-    return mweAnalyzer != null ? mweAnalyzer.resolveSentenceSpans(base) : base;
+    return (mweAnalyzer != null || verbalMweAnalyzer != null) ? resolveMweSpans(base) : base;
+  }
+
+  /** Combines Layer-1 lexical spans and Layer-2 clausal verbal spans on a disambiguated sentence. */
+  private SentenceAnalysis resolveMweSpans(SentenceAnalysis base) {
+    List<SentenceWordAnalysis> words = base.getWordAnalyses();
+    var candidates = new ArrayList<MweSpan>();
+    if (mweAnalyzer != null) {
+      var l1 = mweAnalyzer.resolveLayer1Spans(words);
+      words = l1.refinedWords();
+      candidates.addAll(l1.candidateSpans());
+    }
+    if (verbalMweAnalyzer != null) {
+      candidates.addAll(verbalMweAnalyzer.findCandidateSpans(words));
+    }
+    if (candidates.isEmpty() && words == base.getWordAnalyses()) {
+      return base;
+    }
+    return new SentenceAnalysis(base.getSentence(), words, MweSpan.sortAndAssignIds(candidates));
   }
 
   /**
