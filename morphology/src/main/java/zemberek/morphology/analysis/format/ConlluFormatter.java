@@ -1,8 +1,11 @@
 package zemberek.morphology.analysis.format;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import zemberek.core.turkish.PrimaryPos;
 import zemberek.core.turkish.TurkishAlphabet;
 import zemberek.morphology.analysis.AnalysisFormatter;
@@ -11,6 +14,7 @@ import zemberek.morphology.analysis.SentenceWordAnalysis;
 import zemberek.morphology.analysis.SingleAnalysis;
 import zemberek.morphology.analysis.SingleAnalysis.MorphemeData;
 import zemberek.morphology.analysis.SingleAnalysis.MorphemeGroup;
+import zemberek.morphology.analysis.mwe.MweSpan;
 import zemberek.morphology.morphotactics.Morpheme;
 import zemberek.morphology.morphotactics.TurkishMorphotactics;
 
@@ -136,7 +140,7 @@ public final class ConlluFormatter implements AnalysisFormatter {
         proj.upos(),
         proj.xpos(),
         proj.feats(),
-        buildMisc(proj.derivedFrom(), false, analysis),
+        buildMisc(proj.derivedFrom(), false, analysis, List.of(), -1),
         -1);
   }
 
@@ -156,6 +160,7 @@ public final class ConlluFormatter implements AnalysisFormatter {
     String rawSentence = sentenceAnalysis.getSentence() != null ? sentenceAnalysis.getSentence() : "";
     List<SentenceWordAnalysis> words = sentenceAnalysis.getWordAnalyses();
     boolean[] spaceAfterNo = computeSpaceAfterNo(rawSentence, words);
+    Map<Integer, List<MweSpan>> mweByWord = indexMweSpansByWord(sentenceAnalysis.getMweSpans());
 
     List<ConlluToken> tokens = new ArrayList<>(words.size() + 2);
     List<ConlluMwtSpan> mwtSpans = new ArrayList<>();
@@ -166,6 +171,7 @@ public final class ConlluFormatter implements AnalysisFormatter {
       String form = swa.getWordAnalysis().getInput();
       SingleAnalysis best = swa.getBestAnalysis();
       boolean noSpace = spaceAfterNo[i];
+      List<MweSpan> wordSpans = mweByWord.getOrDefault(i, List.of());
 
       MwtSplit split = (mwtMode == MwtMode.NONE || best.isUnknown())
           ? null
@@ -175,10 +181,11 @@ public final class ConlluFormatter implements AnalysisFormatter {
         int id1 = syntacticId++;
         int id2 = syntacticId++;
         mwtSpans.add(new ConlluMwtSpan(
-            id1, id2, form, buildMisc(split.derivedFrom(), noSpace, best), i));
+            id1, id2, form, buildMisc(split.derivedFrom(), noSpace, best, List.of(), i), i));
         tokens.add(ConlluToken.ofMorphology(
             id1, split.form1(), split.part1().lemma(), split.part1().upos(),
-            split.part1().xpos(), split.part1().feats(), "_", i));
+            split.part1().xpos(), split.part1().feats(),
+            buildMweOnlyMisc(wordSpans, i), i));
         tokens.add(ConlluToken.ofMorphology(
             id2, split.form2(), split.part2().lemma(), split.part2().upos(),
             split.part2().xpos(), split.part2().feats(), "_", i));
@@ -186,10 +193,79 @@ public final class ConlluFormatter implements AnalysisFormatter {
         UdFeatureMapper.ProjectedToken proj = UdFeatureMapper.projectFull(best, form, dialect);
         tokens.add(ConlluToken.ofMorphology(
             syntacticId++, form, proj.lemma(), proj.upos(), proj.xpos(), proj.feats(),
-            buildMisc(proj.derivedFrom(), noSpace, best), i));
+            buildMisc(proj.derivedFrom(), noSpace, best, wordSpans, i), i));
       }
     }
     return new ConlluSentence(sentId, rawSentence, tokens, mwtSpans);
+  }
+
+  public static final String CUPT_GLOBAL_COLUMNS_HEADER =
+      "# global.columns = ID FORM LEMMA UPOS XPOS FEATS HEAD DEPREL DEPS MISC PARSEME:MWE";
+
+  /**
+   * Formats a disambiguated {@link SentenceAnalysis} in 11-column PARSEME {@code .cupt} format
+   * (appending {@code PARSEME:MWE} tags derived from {@link SentenceAnalysis#getMweSpans()}).
+   */
+  public String formatSentenceCupt(SentenceAnalysis sentenceAnalysis) {
+    return formatSentenceCupt(null, sentenceAnalysis);
+  }
+
+  /**
+   * Formats a disambiguated {@link SentenceAnalysis} in 11-column PARSEME {@code .cupt} format
+   * with the given optional {@code sentId}.
+   */
+  public String formatSentenceCupt(String sentId, SentenceAnalysis sentenceAnalysis) {
+    ConlluSentence projected = projectSentence(sentId, sentenceAnalysis);
+    Map<Integer, List<MweSpan>> mweByWord = indexMweSpansByWord(sentenceAnalysis.getMweSpans());
+    Map<Integer, ConlluMwtSpan> spanByStart = new HashMap<>();
+    for (ConlluMwtSpan span : projected.mwtSpans()) {
+      spanByStart.put(span.startId(), span);
+    }
+
+    StringBuilder sb = new StringBuilder(projected.tokens().size() * 72 + 64);
+    if (projected.sentId() != null && !projected.sentId().isEmpty()) {
+      sb.append("# sent_id = ").append(projected.sentId()).append('\n');
+    }
+    if (projected.text() != null && !projected.text().isEmpty()) {
+      sb.append("# text = ").append(projected.text()).append('\n');
+    }
+
+    int lastAnnotatedWordIdx = -1;
+    for (ConlluToken token : projected.tokens()) {
+      ConlluMwtSpan mwt = spanByStart.get(token.id());
+      if (mwt != null) {
+        mwt.appendConlluRow(sb);
+        sb.append("\t*\n");
+      }
+      token.appendConlluRow(sb);
+      int wordIdx = token.sourceWordIndex();
+      String parsemeCol = "*";
+      if (wordIdx >= 0 && wordIdx != lastAnnotatedWordIdx) {
+        lastAnnotatedWordIdx = wordIdx;
+        List<MweSpan> wordSpans = mweByWord.get(wordIdx);
+        if (wordSpans != null && !wordSpans.isEmpty()) {
+          parsemeCol = formatMweTagColumn(wordSpans, wordIdx);
+        }
+      }
+      sb.append('\t').append(parsemeCol).append('\n');
+    }
+    return sb.toString();
+  }
+
+  /**
+   * Formats a list of sentences in 11-column PARSEME {@code .cupt} format prefixed with the
+   * standard {@code # global.columns = ... PARSEME:MWE} header.
+   */
+  public String formatSentencesCupt(List<SentenceAnalysis> sentences) {
+    StringBuilder sb = new StringBuilder(sentences.size() * 280 + 96);
+    sb.append(CUPT_GLOBAL_COLUMNS_HEADER).append('\n');
+    for (int i = 0; i < sentences.size(); i++) {
+      if (i > 0) {
+        sb.append('\n');
+      }
+      sb.append(formatSentenceCupt(String.valueOf(i + 1), sentences.get(i)));
+    }
+    return sb.toString();
   }
 
   public String formatSentence(SentenceAnalysis sentenceAnalysis) {
@@ -399,11 +475,17 @@ public final class ConlluFormatter implements AnalysisFormatter {
     return !TurkishAlphabet.INSTANCE.containsApostrophe(tailSlice);
   }
 
-  private String buildMisc(String derivedFrom, boolean spaceAfterNo, SingleAnalysis analysis) {
-    List<String> items = new ArrayList<>(3);
+  private String buildMisc(
+      String derivedFrom,
+      boolean spaceAfterNo,
+      SingleAnalysis analysis,
+      List<MweSpan> wordSpans,
+      int wordIndex) {
+    List<String> items = new ArrayList<>(5);
     if (includeDerivedFrom && derivedFrom != null && !derivedFrom.isEmpty()) {
       items.add("DerivedFrom=" + sanitizeMiscValue(derivedFrom));
     }
+    appendMweMiscItems(items, wordSpans, wordIndex);
     if (spaceAfterNo) {
       items.add("SpaceAfter=No");
     }
@@ -411,6 +493,76 @@ public final class ConlluFormatter implements AnalysisFormatter {
       items.add("Zemberek=" + sanitizeMiscValue(analysis.formatLong()));
     }
     return items.isEmpty() ? "_" : String.join("|", items);
+  }
+
+  private static String buildMweOnlyMisc(List<MweSpan> wordSpans, int wordIndex) {
+    if (wordSpans == null || wordSpans.isEmpty()) {
+      return "_";
+    }
+    List<String> items = new ArrayList<>(3);
+    appendMweMiscItems(items, wordSpans, wordIndex);
+    return items.isEmpty() ? "_" : String.join("|", items);
+  }
+
+  private static void appendMweMiscItems(
+      List<String> items, List<MweSpan> wordSpans, int wordIndex) {
+    if (wordSpans == null || wordSpans.isEmpty() || wordIndex < 0) {
+      return;
+    }
+    items.add("Mwe=" + formatMweTagColumn(wordSpans, wordIndex));
+
+    List<MweSpan> startingSpans = new ArrayList<>(1);
+    for (MweSpan span : wordSpans) {
+      if (span.firstTokenIndex() == wordIndex) {
+        startingSpans.add(span);
+      }
+    }
+    if (!startingSpans.isEmpty()) {
+      boolean multiStart = startingSpans.size() > 1;
+      List<String> lemmas = new ArrayList<>(startingSpans.size());
+      List<String> voices = new ArrayList<>(startingSpans.size());
+      for (MweSpan span : startingSpans) {
+        lemmas.add(sanitizeMiscValue(span.lemma().replace(' ', '_')));
+        if (!span.voiceDerivations().isEmpty()) {
+          String voiceStr = span.voiceDerivations().stream()
+              .map(m -> m.id)
+              .collect(Collectors.joining("+"));
+          voices.add(multiStart ? (span.id() + ":" + voiceStr) : voiceStr);
+        }
+      }
+      items.add("MweLemma=" + String.join(";", lemmas));
+      if (!voices.isEmpty()) {
+        items.add("MweVoice=" + String.join(";", voices));
+      }
+    }
+  }
+
+  private static String formatMweTagColumn(List<MweSpan> wordSpans, int wordIndex) {
+    StringBuilder sb = new StringBuilder(16);
+    for (int i = 0; i < wordSpans.size(); i++) {
+      if (i > 0) {
+        sb.append(';');
+      }
+      MweSpan span = wordSpans.get(i);
+      sb.append(span.id());
+      if (span.firstTokenIndex() == wordIndex) {
+        sb.append(':').append(span.type().getStringForm());
+      }
+    }
+    return sb.toString();
+  }
+
+  private static Map<Integer, List<MweSpan>> indexMweSpansByWord(List<MweSpan> spans) {
+    if (spans == null || spans.isEmpty()) {
+      return Map.of();
+    }
+    Map<Integer, List<MweSpan>> map = new HashMap<>(spans.size() * 2);
+    for (MweSpan span : spans) {
+      for (int idx : span.tokenIndices()) {
+        map.computeIfAbsent(idx, k -> new ArrayList<>(1)).add(span);
+      }
+    }
+    return map;
   }
 
   private static String sanitizeMiscValue(String val) {
