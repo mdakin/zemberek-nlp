@@ -3,6 +3,7 @@ package zemberek.morphology.analysis;
 import java.util.Iterator;
 import java.util.List;
 import java.util.stream.Collectors;
+import zemberek.morphology.analysis.format.ZemberekSentenceFormatter;
 import zemberek.morphology.analysis.mwe.MweSpan;
 
 /**
@@ -98,5 +99,19 @@ public class SentenceAnalysis implements Iterable<SentenceWordAnalysis> {
     return wordAnalyses.stream().map(s -> s.wordAnalysis).collect(Collectors.toList());
   }
 
+  /**
+   * Formats this disambiguated sentence using Zemberek's default surface+lexical formatter and
+   * stand-off {@link MweSpan} annotations.
+   */
+  public String format() {
+    return ZemberekSentenceFormatter.DEFAULT.formatSentence(this);
+  }
 
+  /**
+   * Formats this disambiguated sentence using the given word-level {@link AnalysisFormatter} and
+   * stand-off {@link MweSpan} annotations.
+   */
+  public String format(AnalysisFormatter wordFormatter) {
+    return ZemberekSentenceFormatter.of(wordFormatter).formatSentence(this);
+  }
 }
