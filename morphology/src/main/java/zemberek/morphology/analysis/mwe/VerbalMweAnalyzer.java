@@ -51,7 +51,7 @@ public final class VerbalMweAnalyzer {
       TurkishMorphotactics.reflex,
       TurkishMorphotactics.able);
 
-  private record VerbCandidate(String normalizedVerbLemma, List<Morpheme> voiceDerivations) {}
+  private record VerbCandidate(String normalizedVerbRoot, List<Morpheme> voiceDerivations) {}
 
   private final VerbalMweLexicon lexicon;
 
@@ -105,7 +105,7 @@ public final class VerbalMweAnalyzer {
       List<VerbCandidate> verbCandidates,
       boolean[] consumedComplement) {
     for (var vc : verbCandidates) {
-      for (var entry : lexicon.getEntriesForVerbLemma(vc.normalizedVerbLemma())) {
+      for (var entry : lexicon.getEntriesForVerbRoot(vc.normalizedVerbRoot())) {
         int[] matchedIndices = matchEntrySlots(entry, words, clauseStart, vIdx, consumedComplement);
         if (matchedIndices != null) {
           return MweSpan.candidate(
@@ -205,39 +205,39 @@ public final class VerbalMweAnalyzer {
     if (analysis.isUnknown()) {
       return false;
     }
-    var item = analysis.getDictionaryItem();
-    if (item.primaryPos == PrimaryPos.Verb || item.primaryPos == PrimaryPos.Punctuation) {
+    var finalPos = analysis.getPos();
+    if (finalPos == PrimaryPos.Verb || finalPos == PrimaryPos.Punctuation) {
       return false;
     }
     boolean bareSlot =
         slot.requiredCase() == null && slot.possConstraint() == PossConstraint.NONE;
     var surfaceNorm =
         MultiWordExpressionLexicon.normalizeToken(analysis.surfaceForm(), Turkish.LOCALE);
+    if (bareSlot && surfaceNorm.equals(slot.normalizedLemma())) {
+      return true;
+    }
 
+    var item = analysis.getDictionaryItem();
     if (analysis.groupCount() == 1) {
       var normLemma = MultiWordExpressionLexicon.normalizeToken(item.lemma, Turkish.LOCALE);
       var normRoot = MultiWordExpressionLexicon.normalizeToken(item.root, Turkish.LOCALE);
-      boolean lemmaMatch = normLemma.equals(slot.normalizedLemma())
-          || normRoot.equals(slot.normalizedLemma())
-          || (bareSlot && surfaceNorm.equals(slot.normalizedLemma()));
+      boolean lemmaMatch =
+          normLemma.equals(slot.normalizedLemma()) || normRoot.equals(slot.normalizedLemma());
       return lemmaMatch && matchesCaseAndPoss(slot, analysis.getGroup(0));
     }
 
-    // Derived nominal/adjectival complements ("ev sahipliği" -> sahip+Ness, "ciddiye" -> ciddi+Zero->Noun,
-    // "etkisiz" -> etki+Without) match when no earlier group carried case/possessive inflection and the
-    // final derivational stem equals slot.normalizedLemma().
-    var finalPos = analysis.getPos();
-    if (finalPos == PrimaryPos.Verb || finalPos == PrimaryPos.Punctuation
-        || hasCaseOrPossInEarlierGroups(analysis)) {
+    // Derived nominal/adjectival/infinitival complements ("ev sahipliği" -> sahip+Ness,
+    // "açığa" -> açık+Zero->Noun, "iyileşme" -> iyi+Become+Inf2) match when no earlier group
+    // carried case/possessive inflection and the final derivational stem equals slot.normalizedLemma().
+    if (hasCaseOrPossInEarlierGroups(analysis)) {
       return false;
     }
     var lemmas = analysis.getLemmas();
     var derivedLemma = lemmas.isEmpty()
         ? ""
         : MultiWordExpressionLexicon.normalizeToken(lemmas.getLast(), Turkish.LOCALE);
-    boolean derivedMatch = derivedLemma.equals(slot.normalizedLemma())
-        || (bareSlot && surfaceNorm.equals(slot.normalizedLemma()));
-    return derivedMatch && matchesCaseAndPoss(slot, analysis.getLastGroup());
+    return derivedLemma.equals(slot.normalizedLemma())
+        && matchesCaseAndPoss(slot, analysis.getLastGroup());
   }
 
   private static boolean hasCaseOrPossInEarlierGroups(SingleAnalysis analysis) {
@@ -280,52 +280,102 @@ public final class VerbalMweAnalyzer {
     return found;
   }
 
-  /** Extracts canonical base verb lemma + voice derivations, falling back to derived parses for lexicalized passives. */
+  /**
+   * Extracts canonical and derived verb roots + subsequent voice derivations, including denominal
+   * verbs ({@code gerçekleştirmek}), derived causatives ({@code uyandırmak}), lexicalized passives
+   * ({@code dikkate alındı}), and {@code var:Adj|Zero->Verb} vs {@code varmak:Verb} homographs.
+   */
   private static List<VerbCandidate> extractVerbCandidates(SentenceWordAnalysis swa) {
     var best = swa.getBestAnalysis();
-    if (best.isUnknown() || best.getDictionaryItem().primaryPos != PrimaryPos.Verb) {
+    if (best.isUnknown()
+        || (best.getPos() != PrimaryPos.Verb
+            && best.getDictionaryItem().primaryPos != PrimaryPos.Verb
+            && !hasLexicalVerbGroup(best))) {
       return List.of();
     }
-    var out = new ArrayList<VerbCandidate>(2);
-    out.add(toVerbCandidate(best));
+    var out = new ArrayList<VerbCandidate>(3);
+    appendVerbCandidates(best, out);
+    var bestSurface = best.surfaceForm();
     var bestPos = best.getPos();
     for (var alt : swa.getWordAnalysis()) {
       if (alt != best
-          && alt.getDictionaryItem().primaryPos == PrimaryPos.Verb
-          && !alt.getDictionaryItem().lemma.equals(best.getDictionaryItem().lemma)
           && alt.getPos() == bestPos
-          && hasVoiceDerivation(alt)
-          && alt.surfaceForm().equals(best.surfaceForm())) {
-        var cand = toVerbCandidate(alt);
-        if (out.stream().noneMatch(c -> c.normalizedVerbLemma().equals(cand.normalizedVerbLemma()))) {
-          out.add(cand);
-        }
+          && alt.surfaceForm().equals(bestSurface)) {
+        appendVerbCandidates(alt, out);
       }
     }
     return out;
   }
 
-  private static boolean hasVoiceDerivation(SingleAnalysis analysis) {
+  private static boolean hasLexicalVerbGroup(SingleAnalysis analysis) {
+    if (analysis.getDictionaryItem().primaryPos == PrimaryPos.Verb) {
+      return true;
+    }
     for (int g = 1, gc = analysis.groupCount(); g < gc; g++) {
-      MorphemeGroup grp = analysis.getGroup(g);
-      var mds = grp.getMorphemes();
-      if (!mds.isEmpty() && VOICE_MORPHEMES.contains(mds.getFirst().morpheme)) {
+      MorphemeGroup ig = analysis.getGroup(g);
+      if (ig.getPos() == PrimaryPos.Verb
+          && !ig.getMorphemes().isEmpty()
+          && ig.getMorphemes().getFirst().morpheme != TurkishMorphotactics.zero) {
         return true;
       }
     }
     return false;
   }
 
-  private static VerbCandidate toVerbCandidate(SingleAnalysis analysis) {
-    var normVerb = MultiWordExpressionLexicon.normalizeToken(
-        analysis.getDictionaryItem().lemma, Turkish.LOCALE);
-    var voices = new ArrayList<Morpheme>(2);
-    for (int g = 1, gc = analysis.groupCount(); g < gc; g++) {
-      var mds = analysis.getGroup(g).getMorphemes();
-      if (!mds.isEmpty() && VOICE_MORPHEMES.contains(mds.getFirst().morpheme)) {
-        voices.add(mds.getFirst().morpheme);
+  private static void appendVerbCandidates(SingleAnalysis analysis, List<VerbCandidate> out) {
+    int gc = analysis.groupCount();
+    var verbGroupIndices = new ArrayList<Integer>(gc);
+    var verbGroupRoots = new ArrayList<String>(gc);
+
+    var item = analysis.getDictionaryItem();
+    if (item.primaryPos == PrimaryPos.Verb) {
+      verbGroupIndices.add(0);
+      verbGroupRoots.add(stripInfinitive(item.lemma));
+    }
+
+    String surfacePrefix = analysis.getGroup(0).surfaceForm();
+    for (int g = 1; g < gc; g++) {
+      MorphemeGroup ig = analysis.getGroup(g);
+      var mds = ig.getMorphemes();
+      if (!mds.isEmpty()) {
+        var first = mds.getFirst();
+        if (ig.getPos() == PrimaryPos.Verb && first.morpheme != TurkishMorphotactics.zero) {
+          verbGroupIndices.add(g);
+          verbGroupRoots.add(
+              MultiWordExpressionLexicon.normalizeToken(
+                  surfacePrefix + first.surface, Turkish.LOCALE));
+        }
+      }
+      if (g + 1 < gc) {
+        var igSurf = ig.surfaceForm();
+        if (!igSurf.isEmpty()) {
+          surfacePrefix = surfacePrefix + igSurf;
+        }
       }
     }
-    return new VerbCandidate(normVerb, voices);
+
+    // Emit most-derived verb root first (e.g. "uyandır", "gerçekleştir") before base root + voice ("uyan"+[Caus]).
+    for (int idx = verbGroupIndices.size() - 1; idx >= 0; idx--) {
+      int startGroup = verbGroupIndices.get(idx);
+      String root = verbGroupRoots.get(idx);
+      var voices = new ArrayList<Morpheme>(2);
+      for (int g = startGroup + 1; g < gc; g++) {
+        var mds = analysis.getGroup(g).getMorphemes();
+        if (!mds.isEmpty() && VOICE_MORPHEMES.contains(mds.getFirst().morpheme)) {
+          voices.add(mds.getFirst().morpheme);
+        }
+      }
+      var cand = new VerbCandidate(root, List.copyOf(voices));
+      if (out.stream().noneMatch(c -> c.normalizedVerbRoot().equals(root))) {
+        out.add(cand);
+      }
+    }
+  }
+
+  private static String stripInfinitive(String verbLemma) {
+    var norm = MultiWordExpressionLexicon.normalizeToken(verbLemma, Turkish.LOCALE);
+    return (norm.length() > 3 && (norm.endsWith("mak") || norm.endsWith("mek")))
+        ? norm.substring(0, norm.length() - 3)
+        : norm;
   }
 }

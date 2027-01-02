@@ -92,20 +92,28 @@ public final class VerbalMweLexicon {
 
   private final List<Entry> entries;
   private final Map<String, List<Entry>> byVerbLemma;
+  private final Map<String, List<Entry>> byVerbRoot;
 
   private VerbalMweLexicon(List<Entry> entries) {
     this.entries = List.copyOf(entries);
-    var map = new HashMap<String, List<Entry>>();
+    var lemmaMap = new HashMap<String, List<Entry>>();
+    var rootMap = new HashMap<String, List<Entry>>();
     for (var entry : this.entries) {
-      map.computeIfAbsent(entry.normalizedVerbLemma(), k -> new ArrayList<>()).add(entry);
+      lemmaMap.computeIfAbsent(entry.normalizedVerbLemma(), k -> new ArrayList<>()).add(entry);
+      rootMap.computeIfAbsent(entry.normalizedVerbRoot(), k -> new ArrayList<>()).add(entry);
     }
+    this.byVerbLemma = freezeSortedMap(lemmaMap);
+    this.byVerbRoot = freezeSortedMap(rootMap);
+  }
+
+  private static Map<String, List<Entry>> freezeSortedMap(Map<String, List<Entry>> source) {
     // Order longer complement sequences ahead of shorter ones per verb head.
-    var frozen = new HashMap<String, List<Entry>>(map.size() * 2);
-    for (var e : map.entrySet()) {
+    var frozen = new HashMap<String, List<Entry>>(source.size() * 2);
+    for (var e : source.entrySet()) {
       e.getValue().sort((a, b) -> Integer.compare(b.slots().size(), a.slots().size()));
       frozen.put(e.getKey(), List.copyOf(e.getValue()));
     }
-    this.byVerbLemma = Map.copyOf(frozen);
+    return Map.copyOf(frozen);
   }
 
   public static VerbalMweLexicon getDefault() {
@@ -142,6 +150,10 @@ public final class VerbalMweLexicon {
 
   public List<Entry> getEntriesForVerbLemma(String normalizedVerbLemma) {
     return byVerbLemma.getOrDefault(normalizedVerbLemma, List.of());
+  }
+
+  public List<Entry> getEntriesForVerbRoot(String normalizedVerbRoot) {
+    return byVerbRoot.getOrDefault(normalizedVerbRoot, List.of());
   }
 
   public int size() {
