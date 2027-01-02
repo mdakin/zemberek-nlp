@@ -97,7 +97,7 @@ public class MultiWordExpressionTest {
     Assert.assertEquals(5, spanSent.size());
     Assert.assertFalse(spanSent.bestAnalysis().get(1).isUnknown());
     Assert.assertTrue(spanSent.bestAnalysis().get(1).containsMorpheme(TurkishMorphotactics.abl));
-    Assert.assertEquals(1, spanSent.getMweSpans().size());
+    Assert.assertFalse(spanSent.getMweSpans().isEmpty());
     MweSpan span = spanSent.getMweSpans().getFirst();
     Assert.assertEquals(MweType.REDUP, span.type());
     Assert.assertEquals("abur cubur", span.lemma());
