@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +29,8 @@ import zemberek.morphology.lexicon.LexiconException;
 public final class MultiWordExpressionLexicon {
 
   public static final String DEFAULT_MWE_RESOURCE = "tr/mwe.dict";
+  public static final String DEFAULT_PROPER_MWE_RESOURCE = "tr/mwe-proper.dict";
+  public static final String DEFAULT_PERSON_MWE_RESOURCE = "tr/mwe-person.dict";
 
   private static final TurkishAlphabet ALPHABET = TurkishAlphabet.INSTANCE;
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
@@ -100,15 +103,46 @@ public final class MultiWordExpressionLexicon {
   }
 
   public static String normalizeToken(String token, Locale locale) {
-    return ALPHABET.normalizeCircumflex(token.toLowerCase(locale));
+    var lowered = token.toLowerCase(locale);
+    if (lowered.indexOf('\u0307') >= 0) {
+      lowered = lowered.replace("\u0307", "");
+    }
+    return ALPHABET.normalizeCircumflex(lowered);
   }
 
   public static final class Builder {
-    private final List<MultiWordExpression> entries = new ArrayList<>();
+    private record EntryKey(String normalizedLemma, PrimaryPos primary, SecondaryPos secondary) {}
+
+    private final Map<EntryKey, MultiWordExpression> entries = new LinkedHashMap<>();
 
     public Builder addDefault() {
-      entries.addAll(getDefault().entries);
+      return addLexicon(getDefault());
+    }
+
+    /** Appends the bundled multi-word proper-entity and eponym gazetteer ({@code tr/mwe-proper.dict}). */
+    public Builder addDefaultProper() {
+      return addBuiltInResource(DEFAULT_PROPER_MWE_RESOURCE);
+    }
+
+    /** Appends the bundled multi-word person-name gazetteer ({@code tr/mwe-person.dict}). */
+    public Builder addDefaultPersonNames() {
+      return addBuiltInResource(DEFAULT_PERSON_MWE_RESOURCE);
+    }
+
+    public Builder addLexicon(MultiWordExpressionLexicon lexicon) {
+      Objects.requireNonNull(lexicon, "lexicon");
+      for (var entry : lexicon.entries) {
+        putIfAbsent(entry);
+      }
       return this;
+    }
+
+    private Builder addBuiltInResource(String resourcePath) {
+      try {
+        return addFromResource(resourcePath);
+      } catch (IOException e) {
+        throw new IllegalStateException("Cannot load MWE dictionary resource: " + resourcePath, e);
+      }
     }
 
     public Builder addFromResource(String resourcePath) throws IOException {
@@ -130,19 +164,24 @@ public final class MultiWordExpressionLexicon {
         }
         var line = raw.trim();
         if (!line.isEmpty() && !line.startsWith("##")) {
-          entries.add(parseLine(line));
+          putIfAbsent(parseLine(line));
         }
       }
       return this;
     }
 
     public Builder addEntry(MultiWordExpression entry) {
-      entries.add(Objects.requireNonNull(entry, "entry"));
+      putIfAbsent(Objects.requireNonNull(entry, "entry"));
       return this;
     }
 
+    private void putIfAbsent(MultiWordExpression entry) {
+      var key = new EntryKey(normalizeToken(entry.lemma()), entry.primaryPos(), entry.secondaryPos());
+      entries.putIfAbsent(key, entry);
+    }
+
     public MultiWordExpressionLexicon build() {
-      return new MultiWordExpressionLexicon(entries);
+      return new MultiWordExpressionLexicon(List.copyOf(entries.values()));
     }
   }
 

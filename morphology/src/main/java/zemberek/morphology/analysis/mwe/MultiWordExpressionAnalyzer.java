@@ -45,6 +45,7 @@ public final class MultiWordExpressionAnalyzer {
   private record CompiledEntry(
       MultiWordExpression mwe,
       Locale locale,
+      long uppercaseMask,
       List<StemTransition> headTransitions) {}
 
   private record PrefixMatch(int prefixLength, List<CompiledEntry> entries) {}
@@ -193,7 +194,8 @@ public final class MultiWordExpressionAnalyzer {
       if (!isWordLike(headTok)) {
         continue;
       }
-      var eval = evaluateHeadTokenForSpan(match.entries(), headTok.getText());
+      var eval = evaluateHeadTokenForSpan(
+          match.entries(), startIdx, idx -> tokens.get(idx).getText(), headTok.getText());
       if (eval == null) {
         continue;
       }
@@ -294,6 +296,10 @@ public final class MultiWordExpressionAnalyzer {
       var headSurf = headSwa.getWordAnalysis().getInput();
 
       for (var entry : match.entries()) {
+        if (!matchesTokenCasing(
+            entry, startIdx, idx -> refined.get(idx).getWordAnalysis().getInput())) {
+          continue;
+        }
         var headParses = analyzeHeadText(headSurf, entry.locale(), entry.headTransitions());
         if (!headParses.isEmpty() && isContextuallyCompatibleInSpanMode(entry.mwe(), headSwa)) {
           var chosen = entry.mwe();
@@ -400,18 +406,19 @@ public final class MultiWordExpressionAnalyzer {
     int maxPrefixLen = Math.min(mweLexicon.getMaxTokenCount() - 1, totalSize - startIdx - 1);
     var prefixMatches = new ArrayList<PrefixMatch>(maxPrefixLen);
 
-    var node = trieRoot;
+    var activeNodes = List.of(trieRoot);
     for (int offset = 0; offset < maxPrefixLen; offset++) {
       int idx = startIdx + offset;
       if (!isEligibleToken.test(idx)) {
         break;
       }
-      node = stepTrie(node, surfaceAt.apply(idx));
-      if (node == null) {
+      activeNodes = stepTrieNodes(activeNodes, surfaceAt.apply(idx));
+      if (activeNodes.isEmpty()) {
         break;
       }
-      if (!node.entries.isEmpty()) {
-        prefixMatches.add(new PrefixMatch(offset + 1, node.entries));
+      List<CompiledEntry> matched = collectEntries(activeNodes);
+      if (!matched.isEmpty()) {
+        prefixMatches.add(new PrefixMatch(offset + 1, matched));
       }
     }
     return prefixMatches;
@@ -428,7 +435,8 @@ public final class MultiWordExpressionAnalyzer {
       if (!isWordLike(headToken)) {
         continue;
       }
-      var analyses = analyzeCandidates(match.entries(), headToken.getText());
+      var analyses = analyzeCandidates(
+          match.entries(), startIdx, idx -> tokens.get(idx).getText(), headToken.getText());
       if (!analyses.isEmpty()) {
         int spanLen = match.prefixLength() + 1;
         var surface = tokens.subList(startIdx, startIdx + spanLen).stream()
@@ -452,12 +460,12 @@ public final class MultiWordExpressionAnalyzer {
       return null;
     }
     var left = text.substring(0, dash);
-    var node = stepTrie(trieRoot, left);
-    if (node == null || node.entries.isEmpty()) {
+    var matchedEntries = collectEntries(stepTrieNodes(List.of(trieRoot), left));
+    if (matchedEntries.isEmpty()) {
       return null;
     }
     var right = text.substring(dash + 1);
-    var analyses = analyzeCandidates(node.entries, right);
+    var analyses = analyzeCandidates(matchedEntries, 0, idx -> idx == 0 ? left : right, right);
     if (analyses.isEmpty()) {
       return null;
     }
@@ -465,9 +473,16 @@ public final class MultiWordExpressionAnalyzer {
     return new WordAnalysis(text, normalized, analyses);
   }
 
-  private List<SingleAnalysis> analyzeCandidates(List<CompiledEntry> candidates, String headSurface) {
+  private List<SingleAnalysis> analyzeCandidates(
+      List<CompiledEntry> candidates,
+      int startIdx,
+      IntFunction<String> surfaceAt,
+      String headSurface) {
     var combined = new LinkedHashSet<SingleAnalysis>();
     for (var entry : candidates) {
+      if (!matchesTokenCasing(entry, startIdx, surfaceAt)) {
+        continue;
+      }
       for (var headAnalysis : analyzeHeadText(headSurface, entry.locale(), entry.headTransitions())) {
         var fullStem = entry.mwe().normalizedPrefix() + " " + headAnalysis.getStem();
         combined.add(headAnalysis.copyFor(entry.mwe().fullItem(), fullStem, entry.mwe().type()));
@@ -478,10 +493,16 @@ public final class MultiWordExpressionAnalyzer {
 
   /** Evaluates head transitions once for {@code SPAN} mode, returning primary MWE + single-word head parses. */
   private SpanHeadEvaluation evaluateHeadTokenForSpan(
-      List<CompiledEntry> candidates, String headSurface) {
+      List<CompiledEntry> candidates,
+      int startIdx,
+      IntFunction<String> surfaceAt,
+      String headSurface) {
     var combined = new LinkedHashSet<SingleAnalysis>();
     MultiWordExpression primary = null;
     for (var entry : candidates) {
+      if (!matchesTokenCasing(entry, startIdx, surfaceAt)) {
+        continue;
+      }
       var headParses = analyzeHeadText(headSurface, entry.locale(), entry.headTransitions());
       if (headParses.isEmpty()) {
         continue;
@@ -617,7 +638,11 @@ public final class MultiWordExpressionAnalyzer {
 
   private List<SingleAnalysis> analyzeHeadText(
       String headText, Locale locale, List<StemTransition> candidates) {
-    var normalized = TextUtil.normalizeApostrophes(headText.toLowerCase(locale));
+    var lowered = headText.toLowerCase(locale);
+    if (lowered.indexOf('\u0307') >= 0) {
+      lowered = lowered.replace("\u0307", "");
+    }
+    var normalized = TextUtil.normalizeApostrophes(lowered);
     if (!containsDigit(normalized)) {
       var withoutDots = normalized.replace(".", "");
       if (!withoutDots.isEmpty()) {
@@ -783,9 +808,57 @@ public final class MultiWordExpressionAnalyzer {
           ? Locale.ENGLISH
           : Turkish.LOCALE;
       var headTransitions = buildHeadTransitions(mwe, mainLexicon, transitions);
-      node.entries.add(new CompiledEntry(mwe, locale, headTransitions));
+      node.entries.add(new CompiledEntry(mwe, locale, computeUppercaseMask(mwe), headTransitions));
     }
     return root;
+  }
+
+  /**
+   * Bitmask of token positions in a {@link MweType#PROPER} lemma that begin with an uppercase letter
+   * (allowing lowercase connectors like {@code "ve"}, {@code "de"}, {@code "von"}). Non-proper MWEs
+   * return {@code 0L}.
+   */
+  private static long computeUppercaseMask(MultiWordExpression mwe) {
+    if (mwe.type() != MweType.PROPER) {
+      return 0L;
+    }
+    long mask = 0L;
+    int k = 0;
+    var lemma = mwe.lemma();
+    for (int pos = 0, len = lemma.length(); pos < len && k < Long.SIZE; ) {
+      while (pos < len && Character.isWhitespace(lemma.charAt(pos))) {
+        pos++;
+      }
+      if (pos >= len) {
+        break;
+      }
+      if (Character.isUpperCase(lemma.charAt(pos))) {
+        mask |= (1L << k);
+      }
+      while (pos < len && !Character.isWhitespace(lemma.charAt(pos))) {
+        pos++;
+      }
+      k++;
+    }
+    return mask;
+  }
+
+  private static boolean matchesTokenCasing(
+      CompiledEntry entry, int startIdx, IntFunction<String> surfaceAt) {
+    long mask = entry.uppercaseMask();
+    if (mask == 0L) {
+      return true;
+    }
+    int count = Math.min(entry.mwe().tokenCount(), Long.SIZE);
+    for (int k = 0; k < count; k++) {
+      if ((mask & (1L << k)) != 0L) {
+        var surf = surfaceAt.apply(startIdx + k);
+        if (surf.isEmpty() || !Character.isUpperCase(surf.charAt(0))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private static List<StemTransition> buildHeadTransitions(
@@ -829,16 +902,42 @@ public final class MultiWordExpressionAnalyzer {
         .orElse(null);
   }
 
-  private TrieNode stepTrie(TrieNode node, String rawToken) {
+  private List<TrieNode> stepTrieNodes(List<TrieNode> current, String rawToken) {
     var trKey = trieKey(MultiWordExpressionLexicon.normalizeToken(rawToken, Turkish.LOCALE));
-    var next = node.children.get(trKey);
-    if (next == null) {
-      var enKey = trieKey(MultiWordExpressionLexicon.normalizeToken(rawToken, Locale.ENGLISH));
-      if (!enKey.equals(trKey)) {
-        next = node.children.get(enKey);
+    var enKey = rawToken.indexOf('I') >= 0
+        ? trieKey(MultiWordExpressionLexicon.normalizeToken(rawToken, Locale.ENGLISH))
+        : trKey;
+    boolean dualKey = !enKey.equals(trKey);
+
+    if (current.size() == 1 && !dualKey) {
+      var next = current.getFirst().children.get(trKey);
+      return next == null ? List.of() : List.of(next);
+    }
+    var nextNodes = new ArrayList<TrieNode>(2);
+    for (var node : current) {
+      var trNext = node.children.get(trKey);
+      if (trNext != null) {
+        nextNodes.add(trNext);
+      }
+      if (dualKey) {
+        var enNext = node.children.get(enKey);
+        if (enNext != null) {
+          nextNodes.add(enNext);
+        }
       }
     }
-    return next;
+    return nextNodes;
+  }
+
+  private static List<CompiledEntry> collectEntries(List<TrieNode> nodes) {
+    if (nodes.size() == 1) {
+      return nodes.getFirst().entries;
+    }
+    var combined = new ArrayList<CompiledEntry>();
+    for (var node : nodes) {
+      combined.addAll(node.entries);
+    }
+    return combined;
   }
 
   private String trieKey(String normalizedToken) {
@@ -859,6 +958,10 @@ public final class MultiWordExpressionAnalyzer {
   }
 
   private static String normalizeDisplay(String text, Locale locale) {
-    return ALPHABET.normalizeCircumflex(TextUtil.normalizeApostrophes(text.toLowerCase(locale)));
+    var lowered = text.toLowerCase(locale);
+    if (lowered.indexOf('\u0307') >= 0) {
+      lowered = lowered.replace("\u0307", "");
+    }
+    return ALPHABET.normalizeCircumflex(TextUtil.normalizeApostrophes(lowered));
   }
 }
