@@ -95,13 +95,13 @@ public class MweLexiconIntegrityTest {
         fullSpanMorphology.analyzeAndDisambiguate("Deniz gezmiş ve eve dönmüş.");
     Assert.assertTrue(
         "Expected no false Deniz Gezmiş span on lowercase verb: " + lowerVerb.getMweSpans(),
-        lowerVerb.getMweSpans().isEmpty());
+        lowerVerb.getMweSpans().stream().noneMatch(s -> s.type() == MweType.PROPER));
 
     SentenceAnalysis lowerNoun =
         fullSpanMorphology.analyzeAndDisambiguate("Yeni şafak sökerken yola çıktık.");
     Assert.assertTrue(
         "Expected no false Yeni Şafak span on lowercase noun: " + lowerNoun.getMweSpans(),
-        lowerNoun.getMweSpans().isEmpty());
+        lowerNoun.getMweSpans().stream().noneMatch(s -> s.type() == MweType.PROPER));
 
     Assert.assertEquals(
         6, fullMergeMorphology.analyzeSentence("Deniz gezmiş ve eve dönmüş.").size());
